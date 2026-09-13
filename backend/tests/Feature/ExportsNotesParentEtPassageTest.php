@@ -1,0 +1,342 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\NoteStatut;
+use App\Enums\StatutInscription;
+use App\Models\AnneeScolaire;
+use App\Models\Bulletin;
+use App\Models\Classe;
+use App\Models\ClasseMatiere;
+use App\Models\Eleve;
+use App\Models\Etablissement;
+use App\Models\Evaluation;
+use App\Models\Frais;
+use App\Models\Inscription;
+use App\Models\Matiere;
+use App\Models\Niveau;
+use App\Models\Note;
+use App\Models\Paiement;
+use App\Models\Trimestre;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Tests\TestCase;
+
+class ExportsNotesParentEtPassageTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->admin = User::factory()->create(['role' => 'super_admin']);
+    }
+
+    private function login(): string
+    {
+        return $this->postJson('/api/v1/auth/login', [
+            'email' => $this->admin->email,
+            'password' => 'password',
+        ])->json('token');
+    }
+
+    private function classeSur(Niveau $niveau, AnneeScolaire $annee, Etablissement $etablissement, string $nom): Classe
+    {
+        return Classe::factory()
+            ->for($niveau)
+            ->for($etablissement)
+            ->create(['nom' => $nom, 'annee_scolaire_id' => $annee->id]);
+    }
+
+    private function inscrire(Eleve $eleve, Classe $classe): Inscription
+    {
+        return Inscription::factory()
+            ->for($eleve)
+            ->for($classe)
+            ->create(['annee_scolaire_id' => $classe->annee_scolaire_id]);
+    }
+
+    public function test_export_excel_des_eleves(): void
+    {
+        $eleve = Eleve::factory()->create(['matricule' => 'EXP-001', 'nom' => 'ADJOVI', 'prenoms' => 'Emile']);
+        $this->inscrire($eleve, $this->classeSur(
+            Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]),
+            AnneeScolaire::factory()->create(),
+            Etablissement::factory()->create(),
+            '6ème A',
+        ));
+
+        $reponse = $this->withToken($this->login())->getJson('/api/v1/eleves/export/excel');
+
+        $reponse->assertOk()
+            ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            ->assertHeader('Content-Disposition', 'attachment; filename="eleves.xlsx"');
+
+        // Un .xlsx est un zip : l'octet-magique PK est présent.
+        $this->assertStringStartsWith('PK', $reponse->getContent());
+    }
+
+    public function test_export_pdf_des_eleves(): void
+    {
+        $eleve = Eleve::factory()->create(['matricule' => 'EXP-002', 'nom' => 'BADOU', 'prenoms' => 'Bella']);
+        $this->inscrire($eleve, $this->classeSur(
+            Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]),
+            AnneeScolaire::factory()->create(),
+            Etablissement::factory()->create(),
+            '6ème A',
+        ));
+
+        $reponse = $this->withToken($this->login())->getJson('/api/v1/eleves/export/pdf');
+
+        $reponse->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'attachment; filename="eleves.pdf"');
+        $this->assertStringStartsWith('%PDF', $reponse->getContent());
+    }
+
+    public function test_hausse_note_au_dela_de_2_points_exige_justificatif(): void
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, Etablissement::factory()->create(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'SEC-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+
+        $token = $this->login();
+
+        // Note initiale : 8/20 (aucune référence, pas de contrôle).
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 8]],
+        ])->assertOk();
+
+        // Hausse de +5 (8 -> 13) sans justificatif : refus 422, aucune note créée.
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 13]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('justificatif');
+
+        $this->assertDatabaseMissing('notes', [
+            'evaluation_id' => $eval2->id,
+            'inscription_id' => $inscription->id,
+        ]);
+
+        // Avec justificatif : la note passe en « en_attente » de validation.
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 13, 'justificatif' => 'Révision complète avant le devoir']],
+        ])->assertOk();
+
+        $noteId = Note::query()
+            ->where('evaluation_id', $eval2->id)
+            ->where('inscription_id', $inscription->id)
+            ->value('id');
+
+        $this->assertDatabaseHas('notes', [
+            'id' => $noteId,
+            'note_precedente' => 8,
+            'justificatif' => 'Révision complète avant le devoir',
+            'statut' => NoteStatut::EnAttente->value,
+        ]);
+
+        // La direction voit la note en attente, puis la valide.
+        $enAttente = $this->withToken($token)->getJson('/api/v1/notes/en-attente')->assertOk()->json('data');
+        $this->assertCount(1, $enAttente);
+        $this->assertSame(13.0, (float) $enAttente[0]['note']);
+        $this->assertSame(8.0, (float) $enAttente[0]['note_precedente']);
+        $this->assertSame(5.0, (float) $enAttente[0]['hausse']);
+
+        $this->withToken($token)->postJson("/api/v1/notes/{$noteId}/valider")->assertOk();
+        $this->assertDatabaseHas('notes', ['id' => $noteId, 'statut' => NoteStatut::Validee->value]);
+    }
+
+    public function test_import_csv_rejette_une_hausse_non_justifiee(): void
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, Etablissement::factory()->create(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'CSV-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'devoir', 'numero' => 1, 'note_max' => 20]);
+
+        $token = $this->login();
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 7]],
+        ])->assertOk();
+
+        // 7 -> 16 = +9 sans justificatif : la ligne est ignorée, aucun import possible (422).
+        $csv = "matricule;valeur\nCSV-001;16\n";
+        $reponse = $this->withToken($token)
+            ->post("/api/v1/evaluations/{$eval2->id}/notes/import", [
+                'fichier' => UploadedFile::fake()->createWithContent('notes.csv', $csv),
+            ])
+            ->assertUnprocessable()
+            ->json();
+
+        $this->assertStringContainsString('Aucune note', $reponse['message']);
+        $this->assertSame(1, $inscription->notes()->count());
+
+        // Avec l'encodage CSV à 3 colonnes (justificatif), la note passe en attente.
+        $csv2 = "matricule;valeur;justificatif\nCSV-001;16;RAS\n";
+        $this->withToken($token)
+            ->post("/api/v1/evaluations/{$eval2->id}/notes/import", [
+                'fichier' => UploadedFile::fake()->createWithContent('notes.csv', $csv2),
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('notes', [
+            'evaluation_id' => $eval2->id,
+            'inscription_id' => $inscription->id,
+            'valeur' => 16,
+            'statut' => NoteStatut::EnAttente->value,
+        ]);
+    }
+
+    public function test_parent_bloque_tant_que_les_frais_sont_impayes(): void
+    {
+        $annee = AnneeScolaire::factory()->create(['active' => true]);
+        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, Etablissement::factory()->create(), '6ème A');
+        $eleve = Eleve::factory()->create(['matricule' => 'PAR-001'])->fresh();
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $frais = Frais::factory()->create([
+            'libelle' => 'Frais annuels',
+            'montant' => 50000,
+            'annee_scolaire_id' => $annee->id,
+            'obligatoire' => true,
+        ]);
+
+        $parent = User::factory()->create(['role' => 'parent']);
+        $parent->eleves()->attach($eleve->id);
+
+        $token = $this->postJson('/api/v1/auth/login', [
+            'email' => $parent->email,
+            'password' => 'password',
+        ])->json('token');
+
+        // Frais obligatoires non réglés : tout accès aux documents est bloqué.
+        $this->withToken($token)->getJson("/api/v1/espace/enfants/{$eleve->id}/bulletins")
+            ->assertForbidden();
+        $this->withToken($token)->getJson("/api/v1/espace/enfants/{$eleve->id}/recap")
+            ->assertForbidden();
+        $this->withToken($token)->getJson("/api/v1/espace/enfants/{$eleve->id}/recap/pdf")
+            ->assertForbidden();
+
+        // Bulletin PDF par id : aussi bloqué.
+        $bulletin = Bulletin::query()->create([
+            'inscription_id' => $inscription->id,
+            'trimestre_id' => Trimestre::factory()->for($annee)->create(['numero' => 1])->id,
+            'moyenne_generale' => 12,
+            'rang' => 1,
+            'effectif_classe' => 1,
+        ]);
+        $this->withToken($token)->getJson("/api/v1/bulletins/{$bulletin->id}/pdf")
+            ->assertForbidden();
+
+        // La page de paiement reste accessible : le parent voit son restant.
+        $this->withToken($token)->getJson("/api/v1/espace/enfants/{$eleve->id}/frais")
+            ->assertOk()
+            ->assertJsonPath('data.frais.0.restant', 50000);
+
+        // Règlement intégral : les documents redeviennent accessibles.
+        Paiement::factory()->create([
+            'eleve_id' => $eleve->id,
+            'frais_id' => $frais->id,
+            'montant' => 50000,
+            'statut' => 'paye',
+        ]);
+
+        $this->withToken($token)->getJson("/api/v1/espace/enfants/{$eleve->id}/bulletins")
+            ->assertOk();
+        $this->withToken($token)->getJson("/api/v1/espace/enfants/{$eleve->id}/recap/pdf")
+            ->assertOk();
+        $this->withToken($token)->getJson("/api/v1/bulletins/{$bulletin->id}/pdf")
+            ->assertOk();
+    }
+
+    public function test_passage_en_classe_superieure_selon_moyenne_annuelle(): void
+    {
+        $anneeA = AnneeScolaire::factory()->create(['libelle' => '2024-2025']);
+        $anneeB = AnneeScolaire::factory()->create(['libelle' => '2025-2026']);
+        $etablissement = Etablissement::factory()->create();
+
+        $sixieme = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $cinquieme = Niveau::factory()->create(['nom' => '5ème', 'ordre' => 2]);
+
+        $classe6A = $this->classeSur($sixieme, $anneeA, $etablissement, '6ème A');
+        $classe5A = $this->classeSur($cinquieme, $anneeB, $etablissement, '5ème A');
+
+        $promu = Eleve::factory()->create(['matricule' => 'PAS-001']);
+        $redouble = Eleve::factory()->create(['matricule' => 'PAS-002']);
+        $inscPromu = $this->inscrire($promu, $classe6A);
+        $inscRedouble = $this->inscrire($redouble, $classe6A);
+
+        $trimestreA = Trimestre::factory()->for($anneeA)->create(['numero' => 2]);
+
+        // Bulletins de l'année A : le promu a 12,5 >= 10 ; le redoublant 8,75 < 10.
+        Bulletin::query()->create([
+            'inscription_id' => $inscPromu->id,
+            'trimestre_id' => $trimestreA->id,
+            'moyenne_generale' => 12.5,
+            'moyenne_annuelle' => 12.5,
+            'rang' => 1,
+            'effectif_classe' => 2,
+            'decision_annuelle' => 'admis',
+        ]);
+        Bulletin::query()->create([
+            'inscription_id' => $inscRedouble->id,
+            'trimestre_id' => $trimestreA->id,
+            'moyenne_generale' => 8.75,
+            'moyenne_annuelle' => 8.75,
+            'rang' => 2,
+            'effectif_classe' => 2,
+            'decision_annuelle' => 'redouble',
+        ]);
+
+        $token = $this->login();
+
+        $reponse = $this->withToken($token)->postJson('/api/v1/promotions/executer', [
+            'annee_scolaire_id' => $anneeA->id,
+            'annee_cible_id' => $anneeB->id,
+        ])->assertOk()->json('data');
+
+        $this->assertSame(1, $reponse['promus']);
+        $this->assertSame(1, $reponse['non_promus']);
+        $this->assertSame(0, $reponse['non_affectes']);
+
+        // Le promu a une inscription active en 5ème A pour l'année B.
+        $this->assertDatabaseHas('inscriptions', [
+            'eleve_id' => $promu->id,
+            'classe_id' => $classe5A->id,
+            'annee_scolaire_id' => $anneeB->id,
+            'statut' => StatutInscription::Actif->value,
+        ]);
+        $this->assertDatabaseMissing('inscriptions', [
+            'eleve_id' => $redouble->id,
+            'annee_scolaire_id' => $anneeB->id,
+        ]);
+
+        // Nouvelle exécution : pas de doublon (déjà inscrits détectés).
+        $reponse2 = $this->withToken($token)->postJson('/api/v1/promotions/executer', [
+            'annee_scolaire_id' => $anneeA->id,
+            'annee_cible_id' => $anneeB->id,
+        ])->assertOk()->json('data');
+        $this->assertSame(0, $reponse2['promus']);
+        $this->assertSame(1, $reponse2['deja_inscrits']);
+    }
+}

@@ -1,0 +1,112 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\Role;
+use App\Http\Resources\BulletinResource;
+use App\Models\Bulletin;
+use App\Models\Classe;
+use App\Services\AccesEnseignantService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+
+final class ClassementController extends Controller
+{
+    private const SEUIL_HONNEUR_DEFAUT = 14.0;
+
+    public function __construct(
+        private readonly AccesEnseignantService $accesEnseignant,
+    ) {}
+
+    /**
+     * Classement complet d'une classe pour un trimestre (bulletins déjà générés).
+     *
+     * @return AnonymousResourceCollection<BulletinResource>
+     */
+    public function classement(Request $request, Classe $classe): AnonymousResourceCollection
+    {
+        $this->autoriserClasse($request, $classe);
+
+        return BulletinResource::collection(
+            $this->bulletinsDeClasse($request, $classe)->orderBy('rang')->get(),
+        );
+    }
+
+    /** Palmarès : top N (3 par défaut) d'une classe. */
+    public function palmares(Request $request, Classe $classe): AnonymousResourceCollection
+    {
+        $this->autoriserClasse($request, $classe);
+
+        $taille = max(1, min(10, (int) $request->query('taille', '3')));
+
+        return BulletinResource::collection(
+            $this->bulletinsDeClasse($request, $classe)
+                ->orderBy('rang')
+                ->limit($taille)
+                ->get(),
+        );
+    }
+
+    /**
+     * Tableau d'honneur : tous les bulletins du trimestre dont la MG >= seuil.
+     *
+     * @return AnonymousResourceCollection<BulletinResource>
+     */
+    public function tableauHonneur(Request $request): AnonymousResourceCollection
+    {
+        $donnees = $request->validate([
+            'trimestre_id' => ['required', 'integer', 'exists:trimestres,id'],
+            'seuil' => ['nullable', 'numeric', 'min:0', 'max:20'],
+            'classe_id' => ['nullable', 'integer', 'exists:classes,id'],
+        ]);
+
+        $seuil = $donnees['seuil'] ?? self::SEUIL_HONNEUR_DEFAUT;
+
+        $query = Bulletin::query()
+            ->where('moyenne_generale', '>=', $seuil)
+            ->where('trimestre_id', $donnees['trimestre_id']);
+
+        if ($request->user()?->hasRole(Role::Enseignant)) {
+            $classes = $this->accesEnseignant->idsClasses($request->user());
+            $query->whereIn('inscription_id', function ($sq) use ($classes): void {
+                $sq->select('id')->from('inscriptions')->whereIn('classe_id', $classes);
+            });
+        } elseif (isset($donnees['classe_id'])) {
+            $query->whereIn('inscription_id', function ($sq) use ($donnees): void {
+                $sq->select('id')->from('inscriptions')->where('classe_id', $donnees['classe_id']);
+            });
+        }
+
+        return BulletinResource::collection(
+            $query
+                ->with(['inscription.eleve', 'inscription.classe:id,nom'])
+                ->orderByDesc('moyenne_generale')
+                ->get(),
+        );
+    }
+
+    private function bulletinsDeClasse(Request $request, Classe $classe): Builder
+    {
+        $trimestreId = null;
+
+        if ($request->filled('trimestre_id')) {
+            $valide = $request->validate(['trimestre_id' => ['integer', 'exists:trimestres,id']]);
+            $trimestreId = $valide['trimestre_id'] ?? null;
+        }
+
+        return Bulletin::query()
+            ->whereIn('inscription_id', function ($sq) use ($classe): void {
+                $sq->select('id')->from('inscriptions')->where('classe_id', $classe->id);
+            })
+            ->when($trimestreId !== null, fn ($q) => $q->where('trimestre_id', $trimestreId))
+            ->with('inscription.eleve');
+    }
+
+    private function autoriserClasse(Request $request, Classe $classe): void
+    {
+        if (! $this->accesEnseignant->classeAccessible($request->user(), $classe)) {
+            abort(403, 'Accès refusé à cette classe.');
+        }
+    }
+}

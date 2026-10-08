@@ -3,17 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Enums\Role;
+use App\Models\AnneeScolaire;
 use App\Models\Eleve;
 use App\Models\Frais;
 use App\Models\Paiement;
+use App\Services\AuditService;
 use App\Services\NotificationService;
 use App\Services\PdfService;
+use App\Services\RappelsEcheanceService;
 use App\Services\TuteurCompteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 final class PaiementController extends Controller
 {
@@ -21,6 +23,8 @@ final class PaiementController extends Controller
         private readonly NotificationService $notifications,
         private readonly PdfService $pdf,
         private readonly TuteurCompteService $tuteur,
+        private readonly RappelsEcheanceService $rappelEcheances,
+        private readonly AuditService $audit,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -57,13 +61,18 @@ final class PaiementController extends Controller
     public function store(Request $request): JsonResponse
     {
         $donnees = $request->validate([
-            'eleve_id' => ['required', 'integer', 'exists:eleves,id'],
-            'frais_id' => ['required', 'integer', 'exists:frais,id'],
+            'eleve_id' => ['required', 'integer'],
+            'frais_id' => ['required', 'integer'],
             'montant' => ['required', 'integer', 'min:1'],
             'date_paiement' => ['required', 'date'],
             'mode_paiement' => ['required', 'string', 'max:30'],
             'reference' => ['nullable', 'string', 'max:100'],
         ]);
+
+        // Résolution par le modèle et non par `exists:eleves,id` : la règle SQL
+        // porte sur la table entière et acceptait un élève d'un autre collège,
+        // dont le paiement était alors inscrit au passif de l'école intrusion.
+        $eleve = Eleve::query()->findOrFail($donnees['eleve_id']);
 
         $frais = Frais::query()->findOrFail($donnees['frais_id']);
         $restant = $frais->montant - (int) $frais->paiements()
@@ -77,12 +86,22 @@ final class PaiementController extends Controller
             ], 422);
         }
 
-        $paiement = DB::transaction(function () use ($donnees): Paiement {
-            $paiement = Paiement::query()->create([...$donnees, 'statut' => 'paye']);
+        $paiement = DB::transaction(function () use ($donnees, $eleve): Paiement {
+            $paiement = Paiement::query()->create([...$donnees, 'eleve_id' => $eleve->id, 'statut' => 'paye']);
             $paiement->update(['recu_numero' => 'R-'.now()->year.'-'.str_pad((string) $paiement->id, 4, '0', STR_PAD_LEFT)]);
 
             return $paiement->refresh();
         });
+
+        if ($request->user()?->etablissement_id !== null) {
+            // Détail sans nom d'élève : le journal de la plateforme consigne ce
+            // qui a été encaissé et par qui, jamais pour qui.
+            $this->audit->paiementEnregistre(
+                (int) $request->user()->etablissement_id,
+                $request->user(),
+                'Encaissement de '.$paiement->montant.' FCFA — « '.$paiement->frais?->libelle.' » (reçu '.$paiement->recu_numero.').',
+            );
+        }
 
         if ($paiement->eleve !== null) {
             $this->notifications->notifierParents(
@@ -103,43 +122,6 @@ final class PaiementController extends Controller
                 'statut' => $paiement->statut,
             ],
         ], 201);
-    }
-
-    /**
-     * Confirme un paiement en ligne (fonds reçus) : génère le n° de reçu
-     * et notifie le(s) parent(s) de l'élève.
-     */
-    public function confirmer(Request $request, Paiement $paiement): JsonResponse
-    {
-        if ($paiement->statut === 'paye') {
-            return response()->json(['message' => 'Ce paiement est déjà confirmé.']);
-        }
-
-        $paiement->statut = 'paye';
-        $paiement->date_paiement = now()->toDateString();
-        $paiement->reference = filled($paiement->reference)
-            ? $paiement->reference
-            : 'REF-'.strtoupper(Str::random(10));
-        if (blank($paiement->recu_numero)) {
-            $paiement->recu_numero = 'R-'.now()->year.'-'.str_pad((string) $paiement->id, 4, '0', STR_PAD_LEFT);
-        }
-        $paiement->save();
-
-        if ($paiement->eleve !== null) {
-            $this->notifications->notifierParents(
-                collect([$paiement->eleve]),
-                'Paiement confirmé',
-                "Le paiement de {$paiement->montant} FCFA pour « {$paiement->frais?->libelle} » est confirmé. Reçu téléchargeable : {$paiement->recu_numero}.",
-                'wallet',
-                'succes',
-                ['Reçu' => (string) $paiement->recu_numero],
-            );
-        }
-
-        return response()->json([
-            'message' => 'Paiement confirmé.',
-            'recu_numero' => $paiement->recu_numero,
-        ]);
     }
 
     /** Reçu PDF d'un paiement : accessible à la direction et aux parents de l'élève. */
@@ -167,36 +149,96 @@ final class PaiementController extends Controller
     public function impayes(Request $request): JsonResponse
     {
         $anneeId = (int) $request->query('annee_scolaire_id', (string) $this->anneeActive());
+        $parPage = min(max((int) $request->integer('par_page', 50), 1), 200);
 
         $fraisIds = Frais::query()->where('annee_scolaire_id', $anneeId)->pluck('id');
         $totalFraisAnnee = (int) Frais::query()->where('annee_scolaire_id', $anneeId)->sum('montant');
 
-        $eleves = Eleve::query()
-            ->when($request->filled('classe_id'), fn ($q) => $q->whereIn('id', function ($sq) use ($request): void {
+        $scopeClasse = static function ($q) use ($request): void {
+            $q->whereIn('id', function ($sq) use ($request): void {
                 $sq->select('eleve_id')->from('inscriptions')
                     ->where('classe_id', (int) $request->query('classe_id'))
                     ->where('statut', 'actif');
-            }))
-            ->with(['inscriptions' => fn ($q) => $q->where('annee_scolaire_id', $anneeId)->with('classe')])
-            ->orderBy('nom')
-            ->get()
-            ->map(function (Eleve $eleve) use ($fraisIds, $totalFraisAnnee): array {
-                $paye = (int) $eleve->paiements()->whereIn('frais_id', $fraisIds)->where('statut', 'paye')->sum('montant');
-                $inscription = $eleve->inscriptions->first();
-
-                return [
-                    'eleve_id' => $eleve->id,
-                    'matricule' => $eleve->matricule,
-                    'nom' => $eleve->nom,
-                    'prenoms' => $eleve->prenoms,
-                    'classe' => $inscription?->classe?->nom,
-                    'total_frais' => $totalFraisAnnee,
-                    'paye' => $paye,
-                    'restant' => max(0, $totalFraisAnnee - $paye),
-                ];
             });
+        };
 
-        return response()->json(['data' => $eleves]);
+        $eleves = Eleve::query()
+            ->when($request->filled('classe_id'), $scopeClasse)
+            ->with(['inscriptions' => fn ($q) => $q->where('annee_scolaire_id', $anneeId)->with('classe')])
+            ->withSum(
+                ['paiements as montant_paye' => fn ($q) => $q->whereIn('frais_id', $fraisIds)->where('statut', 'paye')],
+                'montant',
+            )
+            ->orderBy('nom')
+            ->paginate($parPage);
+
+        // Total restant sur l'ensemble complet (toutes pages), pour l'en-tête.
+        $totalRestant = (int) Eleve::query()
+            ->when($request->filled('classe_id'), $scopeClasse)
+            ->withSum(
+                ['paiements as montant_paye' => fn ($q) => $q->whereIn('frais_id', $fraisIds)->where('statut', 'paye')],
+                'montant',
+            )
+            ->get()
+            ->sum(fn (Eleve $eleve): int => max(0, $totalFraisAnnee - (int) ($eleve->montant_paye ?? 0)));
+
+        return response()->json([
+            'data' => $eleves->getCollection()
+                ->map(function (Eleve $eleve) use ($totalFraisAnnee): array {
+                    $paye = (int) ($eleve->montant_paye ?? 0);
+                    $inscription = $eleve->inscriptions->first();
+
+                    return [
+                        'eleve_id' => $eleve->id,
+                        'matricule' => $eleve->matricule,
+                        'nom' => $eleve->nom,
+                        'prenoms' => $eleve->prenoms,
+                        'classe' => $inscription?->classe?->nom,
+                        'total_frais' => $totalFraisAnnee,
+                        'paye' => $paye,
+                        'restant' => max(0, $totalFraisAnnee - $paye),
+                    ];
+                })
+                ->values(),
+            'meta' => [
+                'page' => $eleves->currentPage(),
+                'par_page' => $eleves->perPage(),
+                'total' => $eleves->total(),
+                'derniere_page' => $eleves->lastPage(),
+            ],
+            'total_restant' => $totalRestant,
+        ]);
+    }
+
+    /**
+     * Relance manuelle : la direction rappelle les familles en retard de l'année,
+     * toutes ou une seule. L'automatique tourne sur le calendrier des échéances ;
+     * ici, c'est le directeur qui décide — un parent venu s'expliquer, une
+     * famille qu'on veut joindre le jour même.
+     */
+    public function rappelerImpayes(Request $request): JsonResponse
+    {
+        $donnees = $request->validate([
+            'eleve_id' => ['sometimes', 'nullable', 'integer'],
+        ]);
+
+        if (isset($donnees['eleve_id'])) {
+            // `findOrFail` sous le scope d'établissement : relancer la famille
+            // d'un élève d'un autre collège est un 404, pas un 422.
+            Eleve::query()->findOrFail((int) $donnees['eleve_id']);
+        }
+
+        $resultat = $this->rappelEcheances->rappelerImpayes(
+            $this->anneeActive(),
+            isset($donnees['eleve_id']) ? (int) $donnees['eleve_id'] : null,
+        );
+
+        return response()->json([
+            'data' => $resultat,
+            'message' => $resultat['envoyes'] > 0
+                ? "{$resultat['envoyes']} rappel(s) envoyé(s) à {$resultat['familles']} famille(s)."
+                : 'Aucun nouveau rappel : ces familles ont déjà été relancées ou sont à jour.',
+        ]);
     }
 
     /** Direction : toujours autorisé. Parent : uniquement pour ses enfants. */
@@ -215,9 +257,16 @@ final class PaiementController extends Controller
         abort(403, 'Accès refusé à ce reçu.');
     }
 
+    /**
+     * Année active de l'école du compte connecté.
+     *
+     * Passait par `DB::table`, qui ignore les scopes : la direction d'un collège
+     * aurait reçu l'année active d'un autre, et donc ses frais et son planning
+     * de paiements.
+     */
     private function anneeActive(): int
     {
-        return (int) (DB::table('annee_scolaires')->where('active', true)->value('id')
-            ?? DB::table('annee_scolaires')->orderByDesc('id')->value('id'));
+        return (int) (AnneeScolaire::query()->where('active', true)->value('id')
+            ?? AnneeScolaire::query()->orderByDesc('id')->value('id'));
     }
 }

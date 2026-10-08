@@ -8,6 +8,9 @@ use App\Http\Resources\EvaluationResource;
 use App\Models\ClasseMatiere;
 use App\Models\Enseignant;
 use App\Models\Evaluation;
+use App\Models\Trimestre;
+use App\Rules\ExisteDansLePerimetre;
+use App\Rules\JourDeCours;
 use App\Services\AccesEnseignantService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,7 +28,7 @@ final class EvaluationController extends Controller
         $this->autoriserClasseMatiere($request, $classeMatiere);
 
         $donnees = $request->validate([
-            'trimestre_id' => ['required', 'integer', 'exists:trimestres,id'],
+            'trimestre_id' => ['required', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
         ]);
 
         $evaluations = Evaluation::query()
@@ -34,19 +37,47 @@ final class EvaluationController extends Controller
             ->with(['notes' => fn ($q) => $q->whereNotNull('valeur')->select('evaluation_id', 'inscription_id', 'valeur', 'absent')])
             ->orderBy('type')
             ->orderBy('numero')
-            ->get(['id', 'classe_matiere_id', 'trimestre_id', 'type', 'numero', 'date_evaluation', 'note_max', 'titre']);
+            ->get(['id', 'classe_matiere_id', 'trimestre_id', 'type', 'numero', 'date_evaluation', 'rattrapage', 'note_max', 'titre']);
 
-        return response()->json(['data' => $evaluations]);
+        return response()->json([
+            'data' => $evaluations->map(fn (Evaluation $evaluation): array => [
+                'id' => $evaluation->id,
+                'classe_matiere_id' => $evaluation->classe_matiere_id,
+                'trimestre_id' => $evaluation->trimestre_id,
+                'type' => $evaluation->type?->value,
+                'numero' => $evaluation->numero,
+                'date_evaluation' => $evaluation->date_evaluation?->toDateString(),
+                // `rattrapage` est nullable en base (distinguer « non demandé ») mais
+                // l'API expose un booléen franc, cohérent avec EvaluationResource.
+                'rattrapage' => (bool) $evaluation->rattrapage,
+                'note_max' => (float) $evaluation->note_max,
+                'titre' => $evaluation->titre,
+                'notes' => $evaluation->notes,
+            ]),
+        ]);
     }
 
+    /**
+     * Crée ou met à jour une évaluation.
+     *
+     * `date_evaluation` doit tomber un jour de cours officiel, SAUF si
+     * `rattrapage` est vrai : c'est là que se déclare la séance de récupération
+     * du samedi ou d'un jour de congé. Un jour férié chômé reste refusé dans
+     * tous les cas.
+     */
     public function store(Request $request): EvaluationResource
     {
         $donnees = $request->validate([
             'classe_matiere_id' => ['required', 'integer', 'exists:classe_matieres,id'],
-            'trimestre_id' => ['required', 'integer', 'exists:trimestres,id'],
+            'trimestre_id' => ['required', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
             'type' => ['required', Rule::enum(TypeEvaluation::class)],
             'numero' => ['required', 'integer', 'min:1', 'max:10'],
-            'date_evaluation' => ['nullable', 'date'],
+            'rattrapage' => ['nullable', 'boolean'],
+            'date_evaluation' => [
+                'nullable',
+                'date',
+                new JourDeCours('d\'évaluation', autoriserRattrapage: (bool) $request->boolean('rattrapage')),
+            ],
             'duree_minutes' => ['nullable', 'integer', 'min:5', 'max:240'],
             'titre' => ['nullable', 'string', 'max:255'],
         ]);

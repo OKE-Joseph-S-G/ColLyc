@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AppartientAUnEtablissement;
+use App\Models\Concerns\HeriteDeLAnneeScolaire;
 use Database\Factories\TrimestreFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,9 +13,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Trimestre extends Model
 {
     /** @use HasFactory<TrimestreFactory> */
-    use HasFactory;
+    use AppartientAUnEtablissement, HasFactory, HeriteDeLAnneeScolaire;
 
     protected $fillable = [
+        'etablissement_id',
         'annee_scolaire_id',
         'numero',
         'date_debut',

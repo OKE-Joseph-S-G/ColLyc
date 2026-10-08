@@ -3,19 +3,20 @@
 namespace Tests\Feature;
 
 use App\Enums\Cycle;
+use App\Enums\Role;
 use App\Enums\TypeEvaluation;
 use App\Models\AnneeScolaire;
 use App\Models\Classe;
 use App\Models\ClasseMatiere;
 use App\Models\Eleve;
 use App\Models\Enseignant;
-use App\Models\Etablissement;
 use App\Models\Evaluation;
 use App\Models\Inscription;
 use App\Models\Matiere;
 use App\Models\Niveau;
 use App\Models\Trimestre;
 use App\Models\User;
+use Database\Factories\EtablissementFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -31,7 +32,7 @@ class ApiV1Test extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::factory()->create(['role' => 'super_admin']);
+        $this->admin = User::factory()->create(['role' => Role::Directeur->value]);
         $this->enseignant = User::factory()->create(['role' => 'enseignant']);
     }
 
@@ -73,7 +74,7 @@ class ApiV1Test extends TestCase
         $this->withToken($token)
             ->getJson('/api/v1/auth/me')
             ->assertOk()
-            ->assertJsonPath('data.role_libelle', 'Super Admin')
+            ->assertJsonPath('data.role_libelle', 'Directeur')
             ->assertJsonPath('data.email', $this->admin->email);
     }
 
@@ -99,7 +100,7 @@ class ApiV1Test extends TestCase
         $reponse = $this->withToken($token)->postJson('/api/v1/classes', [
             'nom' => '3ème B',
             'niveau_id' => $niveau->id,
-            'etablissement_id' => Etablissement::factory()->create()->id,
+            'etablissement_id' => EtablissementFactory::etablissementDuScenario()->id,
             'annee_scolaire_id' => AnneeScolaire::factory()->create()->id,
         ]);
 
@@ -189,7 +190,7 @@ class ApiV1Test extends TestCase
         $niveau = Niveau::factory()->create();
         $annee = AnneeScolaire::factory()->create();
         $trimestre = Trimestre::factory()->for($annee)->numero(1)->create();
-        $classe = Classe::factory()->for(Niveau::factory()->create())->for(Etablissement::factory())
+        $classe = Classe::factory()->for(Niveau::factory()->create())->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
 
         $maths = Matiere::factory()->create(['code' => 'MATHS']);
@@ -233,11 +234,11 @@ class ApiV1Test extends TestCase
         $this->assertSame('Bien', $premier['mention']);
         $this->assertSame('Admis(e)', $premier['decision']);
 
-        // Élève 2 : Maths 9×3=27, conduite 12×1 → MG = 39/4 = 9.75, jury
+        // Élève 2 : Maths 9×3=27, conduite 12×1 → MG = 39/4 = 9.75, redoublant
         $deuxieme = $bulletins->json('data.1');
         $this->assertSame(9.75, $deuxieme['moyenne_generale']);
         $this->assertNull($deuxieme['mention']);
-        $this->assertSame('Jury / Délibération', $deuxieme['decision']);
+        $this->assertSame('Redoublant(e)', $deuxieme['decision']);
 
         // Consultation détaillée d'un bulletin
         $idPremier = $premier['id'];

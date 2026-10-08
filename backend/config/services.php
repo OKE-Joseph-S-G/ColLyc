@@ -64,4 +64,20 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Webhook des passerelles de paiement (FedaPay / CinetPay)
+    |--------------------------------------------------------------------------
+    |
+    | Secret partagé entre l'application et la passerelle. La passerelle doit
+    | le renvoyer dans l'en-tête X-Webhook-Secret (ou X-Signature en fallback)
+    | lors de l'appel à POST /api/v1/sms/rechargements/notify.
+    |
+    | Laisser la valeur vide désactive le webhook : les appels sont alors
+    | refusés en 503 plutôt qu'acceptés sans vérification.
+    |
+    */
+
+    'sms_webhook_secret' => env('SMS_WEBHOOK_SECRET'),
+
 ];

@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Enums\Cycle;
 use App\Enums\Decision;
 use App\Enums\Mention;
 use App\Services\CalculMoyenneService;
@@ -125,28 +126,52 @@ class CalculMoyenneServiceTest extends TestCase
 
     public function test_decisions_de_passage_selon_les_seuils_officiels(): void
     {
-        $cas = [
+        // Premier cycle : plancher de redoublement à 6,50/20 (arrêté n°012).
+        $casPremierCycle = [
             [20.0, Decision::Admis],
             [10.0, Decision::Admis],
-            [9.99, Decision::Jury],
-            [8.0, Decision::Jury],
-            [7.99, Decision::Redoublant],
-            [0.0, Decision::Redoublant],
+            [9.99, Decision::Redoublant],
+            [8.0, Decision::Redoublant],
+            [6.5, Decision::Redoublant],
+            [6.49, Decision::Reoriente],
+            [0.0, Decision::Reoriente],
         ];
 
-        foreach ($cas as [$moyenne, $attendu]) {
+        foreach ($casPremierCycle as [$moyenne, $attendu]) {
             $this->assertSame(
                 $attendu,
-                Decision::depuisMoyenne($moyenne),
-                "Échec pour la moyenne {$moyenne}",
+                Decision::depuisMoyenne($moyenne, Cycle::Premier),
+                "Échec (1er cycle) pour la moyenne {$moyenne}",
             );
         }
+
+        // Second cycle : plancher de redoublement à 7,50/20.
+        $casSecondCycle = [
+            [10.0, Decision::Admis],
+            [9.99, Decision::Redoublant],
+            [7.5, Decision::Redoublant],
+            [7.49, Decision::Reoriente],
+        ];
+
+        foreach ($casSecondCycle as [$moyenne, $attendu]) {
+            $this->assertSame(
+                $attendu,
+                Decision::depuisMoyenne($moyenne, Cycle::Second),
+                "Échec (2nd cycle) pour la moyenne {$moyenne}",
+            );
+        }
+    }
+
+    public function test_planchers_de_redoublement_par_cycle(): void
+    {
+        $this->assertSame(6.5, Decision::plancher(Cycle::Premier));
+        $this->assertSame(7.5, Decision::plancher(Cycle::Second));
     }
 
     public function test_labels_des_decisions_sont_conformes(): void
     {
         $this->assertSame('Admis(e)', Decision::Admis->label());
-        $this->assertSame('Jury / Délibération', Decision::Jury->label());
         $this->assertSame('Redoublant(e)', Decision::Redoublant->label());
+        $this->assertSame('Réorienté(e)', Decision::Reoriente->label());
     }
 }

@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AppartientAUnEtablissementVia;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SmsRechargement extends Model
 {
+    use AppartientAUnEtablissementVia;
+
     protected $table = 'sms_rechargements';
 
     protected $fillable = [
@@ -15,10 +18,9 @@ class SmsRechargement extends Model
         'montant_fcfa',
         'prix_unitaire_fcfa',
         'quantite_sms',
-        'passeur',
+        'reference_versement',
         'statut',
-        'pay_url',
-        'transaction_id',
+        'motif',
         'payee_le',
         'traitee_le',
         'traite_par_id',
@@ -33,6 +35,17 @@ class SmsRechargement extends Model
             'payee_le' => 'datetime',
             'traitee_le' => 'datetime',
         ];
+    }
+
+    /**
+     * Cette table ne porte pas de colonne `etablissement_id` : elle appartient
+     * à l'établissement de le compte.
+     *
+     * @return list<array{0: string, 1: class-string<Model>}>
+     */
+    public static function cheminVersEtablissement(): array
+    {
+        return static::via('user_id', User::class);
     }
 
     public function demandeur(): BelongsTo

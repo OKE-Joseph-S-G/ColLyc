@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AnneeScolaire;
 use App\Models\Frais;
+use App\Models\Trimestre;
+use App\Rules\ExisteDansLePerimetre;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -21,6 +24,7 @@ final class FraisController extends Controller
                 'libelle' => $frais->libelle,
                 'montant' => $frais->montant,
                 'obligatoire' => (bool) $frais->obligatoire,
+                'echeance' => $frais->echeance?->toDateString(),
                 'annee_scolaire_id' => $frais->annee_scolaire_id,
                 'trimestre_id' => $frais->trimestre_id,
                 'nb_paiements' => $frais->paiements_count,
@@ -35,9 +39,11 @@ final class FraisController extends Controller
         $donnees = $request->validate([
             'libelle' => ['required', 'string', 'max:150'],
             'montant' => ['required', 'integer', 'min:1'],
-            'annee_scolaire_id' => ['required', 'integer', 'exists:annee_scolaires,id'],
-            'trimestre_id' => ['nullable', 'integer', 'exists:trimestres,id'],
+            'annee_scolaire_id' => ['required', 'integer', new ExisteDansLePerimetre(AnneeScolaire::class)],
+            'trimestre_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
             'obligatoire' => ['nullable', 'boolean'],
+            // Sans échéance, aucun rappel ne part pour ce frais.
+            'echeance' => ['nullable', 'date', 'after_or_equal:today'],
         ]);
 
         $frais = Frais::query()->create($donnees);
@@ -47,8 +53,31 @@ final class FraisController extends Controller
                 'id' => $frais->id,
                 'libelle' => $frais->libelle,
                 'montant' => $frais->montant,
+                'echeance' => $frais->echeance?->toDateString(),
             ],
         ], 201);
+    }
+
+    public function update(Request $request, Frais $frais): JsonResponse
+    {
+        $donnees = $request->validate([
+            'libelle' => ['sometimes', 'required', 'string', 'max:150'],
+            'montant' => ['sometimes', 'required', 'integer', 'min:1'],
+            'trimestre_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
+            'obligatoire' => ['sometimes', 'boolean'],
+            'echeance' => ['nullable', 'date'],
+        ]);
+
+        $frais->fill($donnees)->save();
+
+        return response()->json([
+            'data' => [
+                'id' => $frais->id,
+                'libelle' => $frais->libelle,
+                'montant' => $frais->montant,
+                'echeance' => $frais->echeance?->toDateString(),
+            ],
+        ]);
     }
 
     public function destroy(Frais $frais): JsonResponse

@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AppartientAUnEtablissementVia;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class BulletinMatiere extends Model
 {
+    use AppartientAUnEtablissementVia;
+
     protected $fillable = [
         'bulletin_id',
         'matiere_id',
@@ -23,6 +26,17 @@ class BulletinMatiere extends Model
         'appreciation',
         'est_conduite',
     ];
+
+    /**
+     * Cette table ne porte pas de colonne `etablissement_id` : elle appartient
+     * à l'établissement de l'élève du bulletin.
+     *
+     * @return list<array{0: string, 1: class-string<Model>}>
+     */
+    public static function cheminVersEtablissement(): array
+    {
+        return static::via('bulletin_id', Bulletin::class);
+    }
 
     /** @return BelongsTo<Bulletin, $this> */
     public function bulletin(): BelongsTo

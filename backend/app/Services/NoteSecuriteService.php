@@ -57,6 +57,9 @@ final class NoteSecuriteService
     /**
      * Dernière note (valeur non nulle) de l'élève sur la même matière et le
      * même trimestre, hors de l'évaluation en cours de saisie.
+     *
+     * La référence est la note la plus récemment SAISIE (timestamp de la
+     * table `notes`), et non l'évaluation la plus récemment créée.
      */
     private function derniereNote(int $inscriptionId, int $classeMatiereId, int $trimestreId, ?int $evaluationIdExclue = null): ?float
     {
@@ -68,8 +71,8 @@ final class NoteSecuriteService
             ->where('evaluations.classe_matiere_id', $classeMatiereId)
             ->where('evaluations.trimestre_id', $trimestreId)
             ->where('notes.statut', NoteStatut::Validee->value)
-            ->orderByDesc('evaluations.created_at')
-            ->orderByDesc('evaluations.id')
+            ->orderByDesc('notes.created_at')
+            ->orderByDesc('notes.id')
             ->value('notes.valeur');
 
         return $valeur === null ? null : (float) $valeur;

@@ -10,6 +10,9 @@
         .entete-republique .devise { font-size: 8px; font-style: italic; letter-spacing: 2px; }
         .etablissement { margin-top: 6px; padding: 5px 8px; border: 1.5px solid #1a5c2e; border-radius: 3px; background-color: #f2f7f4; text-align: center; }
         .etablissement .nom { font-size: 12px; font-weight: bold; color: #1a5c2e; text-transform: uppercase; }
+        .etablissement .sigle { font-size: 10px; font-weight: bold; color: #1a5c2e; }
+        .etablissement .logo { max-height: 46px; max-width: 60px; }
+        .etablissement .mentions { font-size: 7.5px; color: #444; }
         .titre { text-align: center; margin: 10px 0 6px 0; }
         .titre h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
         .identite { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
@@ -37,8 +40,23 @@
     </div>
 
     <div class="etablissement">
-        <div class="nom">{{ $etablissement?->nom ?? 'ÉTABLISSEMENT' }}</div>
+        @if ($etablissement?->logoDataUri())
+            <img class="logo" src="{{ $etablissement->logoDataUri() }}" alt="Logo"><br>
+        @endif
+        <div class="nom">
+            {{ $etablissement?->nom ?? 'ÉTABLISSEMENT' }}
+            @if ($etablissement?->sigle) ({{ $etablissement->sigle }}) @endif
+        </div>
         <div>Année scolaire {{ $anneeLibelle }}</div>
+        @if ($etablissement?->entete)
+            <div class="mentions">{{ $etablissement->entete }}</div>
+        @endif
+        @if ($etablissement?->rccm || $etablissement?->ineps)
+            <div class="mentions">
+                @if ($etablissement->rccm) RCCM : {{ $etablissement->rccm }} @endif
+                @if ($etablissement->ineps) · INEPS : {{ $etablissement->ineps }} @endif
+            </div>
+        @endif
     </div>
 
     <div class="titre">

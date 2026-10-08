@@ -6,10 +6,16 @@ use App\Enums\Role;
 use App\Http\Resources\BulletinResource;
 use App\Models\Bulletin;
 use App\Models\Classe;
+use App\Models\Inscription;
+use App\Models\Trimestre;
+use App\Models\User;
+use App\Rules\ExisteDansLePerimetre;
 use App\Services\AccesEnseignantService;
+use App\Services\TuteurCompteService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Collection;
 
 final class ClassementController extends Controller
 {
@@ -17,6 +23,7 @@ final class ClassementController extends Controller
 
     public function __construct(
         private readonly AccesEnseignantService $accesEnseignant,
+        private readonly TuteurCompteService $tuteurs,
     ) {}
 
     /**
@@ -56,9 +63,9 @@ final class ClassementController extends Controller
     public function tableauHonneur(Request $request): AnonymousResourceCollection
     {
         $donnees = $request->validate([
-            'trimestre_id' => ['required', 'integer', 'exists:trimestres,id'],
+            'trimestre_id' => ['required', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
             'seuil' => ['nullable', 'numeric', 'min:0', 'max:20'],
-            'classe_id' => ['nullable', 'integer', 'exists:classes,id'],
+            'classe_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Classe::class, 'classe')],
         ]);
 
         $seuil = $donnees['seuil'] ?? self::SEUIL_HONNEUR_DEFAUT;
@@ -72,6 +79,8 @@ final class ClassementController extends Controller
             $query->whereIn('inscription_id', function ($sq) use ($classes): void {
                 $sq->select('id')->from('inscriptions')->whereIn('classe_id', $classes);
             });
+        } elseif ($request->user()?->hasRole(Role::Parent)) {
+            $query->whereIn('inscription_id', $this->idsInscriptionsEnfants($request->user()));
         } elseif (isset($donnees['classe_id'])) {
             $query->whereIn('inscription_id', function ($sq) use ($donnees): void {
                 $sq->select('id')->from('inscriptions')->where('classe_id', $donnees['classe_id']);
@@ -80,7 +89,7 @@ final class ClassementController extends Controller
 
         return BulletinResource::collection(
             $query
-                ->with(['inscription.eleve', 'inscription.classe:id,nom'])
+                ->with(['inscription.eleve', 'inscription.classe:id,nom', 'trimestre.anneeScolaire'])
                 ->orderByDesc('moyenne_generale')
                 ->get(),
         );
@@ -91,7 +100,7 @@ final class ClassementController extends Controller
         $trimestreId = null;
 
         if ($request->filled('trimestre_id')) {
-            $valide = $request->validate(['trimestre_id' => ['integer', 'exists:trimestres,id']]);
+            $valide = $request->validate(['trimestre_id' => ['integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')]]);
             $trimestreId = $valide['trimestre_id'] ?? null;
         }
 
@@ -99,14 +108,41 @@ final class ClassementController extends Controller
             ->whereIn('inscription_id', function ($sq) use ($classe): void {
                 $sq->select('id')->from('inscriptions')->where('classe_id', $classe->id);
             })
+            ->when(
+                $request->user()?->hasRole(Role::Parent),
+                fn ($q) => $q->whereIn('inscription_id', $this->idsInscriptionsEnfants($request->user())),
+            )
             ->when($trimestreId !== null, fn ($q) => $q->where('trimestre_id', $trimestreId))
-            ->with('inscription.eleve');
+            ->with(['inscription.eleve', 'inscription.classe:id,nom', 'trimestre.anneeScolaire']);
     }
 
+    /**
+     * Un enseignant n'accède qu'à ses classes, un parent qu'aux classes
+     * où il a un enfant.
+     */
     private function autoriserClasse(Request $request, Classe $classe): void
     {
         if (! $this->accesEnseignant->classeAccessible($request->user(), $classe)) {
             abort(403, 'Accès refusé à cette classe.');
         }
+    }
+
+    /**
+     * Un parent ne voit que les bulletins de ses propres enfants.
+     *
+     * @return Collection<int, int>
+     */
+    private function idsInscriptionsEnfants(User $user): Collection
+    {
+        $idsEnfants = $this->tuteurs->idsEnfants($user);
+
+        if ($idsEnfants->isEmpty()) {
+            return collect();
+        }
+
+        return Inscription::query()
+            ->whereIn('eleve_id', $idsEnfants)
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id);
     }
 }

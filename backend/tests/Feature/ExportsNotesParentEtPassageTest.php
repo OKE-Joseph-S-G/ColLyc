@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\NoteStatut;
+use App\Enums\Role;
 use App\Enums\StatutInscription;
 use App\Models\AnneeScolaire;
 use App\Models\Bulletin;
@@ -19,8 +20,10 @@ use App\Models\Note;
 use App\Models\Paiement;
 use App\Models\Trimestre;
 use App\Models\User;
+use Database\Factories\EtablissementFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class ExportsNotesParentEtPassageTest extends TestCase
@@ -33,7 +36,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::factory()->create(['role' => 'super_admin']);
+        $this->admin = User::factory()->create(['role' => Role::Directeur->value]);
     }
 
     private function login(): string
@@ -66,7 +69,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
         $this->inscrire($eleve, $this->classeSur(
             Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]),
             AnneeScolaire::factory()->create(),
-            Etablissement::factory()->create(),
+            EtablissementFactory::etablissementDuScenario(),
             '6ème A',
         ));
 
@@ -86,7 +89,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
         $this->inscrire($eleve, $this->classeSur(
             Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]),
             AnneeScolaire::factory()->create(),
-            Etablissement::factory()->create(),
+            EtablissementFactory::etablissementDuScenario(),
             '6ème A',
         ));
 
@@ -103,7 +106,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
         $annee = AnneeScolaire::factory()->create();
         $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
         $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
-        $classe = $this->classeSur($niveau, $annee, Etablissement::factory()->create(), '6ème A');
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
         $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
         $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
 
@@ -163,7 +166,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
     {
         $annee = AnneeScolaire::factory()->create();
         $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
-        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, Etablissement::factory()->create(), '6ème A');
+        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
         $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
         $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
 
@@ -210,7 +213,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
     public function test_parent_bloque_tant_que_les_frais_sont_impayes(): void
     {
         $annee = AnneeScolaire::factory()->create(['active' => true]);
-        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, Etablissement::factory()->create(), '6ème A');
+        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
         $eleve = Eleve::factory()->create(['matricule' => 'PAR-001'])->fresh();
         $inscription = $this->inscrire($eleve, $classe);
 
@@ -273,7 +276,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
     {
         $anneeA = AnneeScolaire::factory()->create(['libelle' => '2024-2025']);
         $anneeB = AnneeScolaire::factory()->create(['libelle' => '2025-2026']);
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
 
         $sixieme = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
         $cinquieme = Niveau::factory()->create(['nom' => '5ème', 'ordre' => 2]);
@@ -305,7 +308,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
             'moyenne_annuelle' => 8.75,
             'rang' => 2,
             'effectif_classe' => 2,
-            'decision_annuelle' => 'redouble',
+            'decision_annuelle' => 'redoublant',
         ]);
 
         $token = $this->login();
@@ -317,6 +320,8 @@ class ExportsNotesParentEtPassageTest extends TestCase
 
         $this->assertSame(1, $reponse['promus']);
         $this->assertSame(1, $reponse['non_promus']);
+        $this->assertSame(1, $reponse['redoublants']);
+        $this->assertSame(0, $reponse['reorientes']);
         $this->assertSame(0, $reponse['non_affectes']);
 
         // Le promu a une inscription active en 5ème A pour l'année B.
@@ -338,5 +343,139 @@ class ExportsNotesParentEtPassageTest extends TestCase
         ])->assertOk()->json('data');
         $this->assertSame(0, $reponse2['promus']);
         $this->assertSame(1, $reponse2['deja_inscrits']);
+    }
+
+    /**
+     * Construit une inscription et une évaluation pour tester le contrôle de hausse.
+     *
+     * @return array{trimestre: Trimestre, classeMatiere: ClasseMatiere, inscription: Inscription, token: string}
+     */
+    private function contexteHausse(): array
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'SEC-'.uniqid()]);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        return [
+            'trimestre' => $trimestre,
+            'classeMatiere' => $classeMatiere,
+            'inscription' => $inscription,
+            'token' => $this->login(),
+        ];
+    }
+
+    private function noteAvecDate(Inscription $inscription, Evaluation $evaluation, float $valeur, int $minutes): Note
+    {
+        $note = Note::query()->create([
+            'evaluation_id' => $evaluation->id,
+            'inscription_id' => $inscription->id,
+            'valeur' => $valeur,
+            'statut' => NoteStatut::Validee->value,
+        ]);
+
+        DB::table('notes')->where('id', $note->id)->update([
+            'created_at' => now()->subMinutes($minutes),
+            'updated_at' => now()->subMinutes($minutes),
+        ]);
+
+        return $note->refresh();
+    }
+
+    public function test_hausse_utilise_la_date_de_saisie_de_la_note_comme_reference(): void
+    {
+        $contexte = $this->contexteHausse();
+        $inscription = $contexte['inscription'];
+        $classeMatiere = $contexte['classeMatiere'];
+        $trimestre = $contexte['trimestre'];
+
+        $evalA = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $evalB = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+        $evalC = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 3, 'note_max' => 20]);
+
+        // Note 13 saisie la plus récemment, mais son évaluation a été créée avant.
+        $this->noteAvecDate($inscription, $evalA, 13.0, 1);
+        // Note 10 saisie plus tôt, mais son évaluation a été créée plus récemment.
+        $this->noteAvecDate($inscription, $evalB, 10.0, 5);
+
+        DB::table('evaluations')->where('id', $evalA->id)->update(['created_at' => now()->subMinutes(10)]);
+        DB::table('evaluations')->where('id', $evalB->id)->update(['created_at' => now()->subMinutes(1)]);
+
+        // 15 face à la référence de saisie 13 : hausse de +2, autorisée sans justificatif.
+        $this->withToken($contexte['token'])->postJson("/api/v1/evaluations/{$evalC->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 15]],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('notes', [
+            'evaluation_id' => $evalC->id,
+            'inscription_id' => $inscription->id,
+            'valeur' => 15,
+            'note_precedente' => 13,
+            'statut' => NoteStatut::Validee->value,
+        ]);
+    }
+
+    public function test_hausse_exclut_la_note_de_levaluation_en_cours_de_saisie(): void
+    {
+        $contexte = $this->contexteHausse();
+        $inscription = $contexte['inscription'];
+        $classeMatiere = $contexte['classeMatiere'];
+        $trimestre = $contexte['trimestre'];
+
+        $evalA = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $evalB = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+
+        // Seule référence valable pour A : la note de B (10), car la note de A est exclue.
+        $this->noteAvecDate($inscription, $evalA, 13.0, 1);
+        $this->noteAvecDate($inscription, $evalB, 10.0, 5);
+
+        // 15 comparé à 13 (sa propre note) serait +2 ; comparé à 10, c'est +5 → justificatif requis.
+        $this->withToken($contexte['token'])->postJson("/api/v1/evaluations/{$evalA->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 15]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('justificatif');
+
+        $this->assertDatabaseHas('notes', [
+            'evaluation_id' => $evalA->id,
+            'inscription_id' => $inscription->id,
+            'valeur' => 13,
+        ]);
+    }
+
+    public function test_note_sans_valeur_ni_absence_est_rejetee(): void
+    {
+        $contexte = $this->contexteHausse();
+        $classeMatiere = $contexte['classeMatiere'];
+        $trimestre = $contexte['trimestre'];
+        $evaluation = Evaluation::factory()->for($classeMatiere)
+            ->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+
+        // Ni valeur ni absence → rejetée par la validation.
+        $this->withToken($contexte['token'])->postJson("/api/v1/evaluations/{$evaluation->id}/notes", [
+            'notes' => [['inscription_id' => $contexte['inscription']->id]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('notes.0.valeur');
+
+        $this->assertDatabaseMissing('notes', [
+            'evaluation_id' => $evaluation->id,
+            'inscription_id' => $contexte['inscription']->id,
+        ]);
+
+        // L'absence déclarée reste acceptée sans valeur.
+        $this->withToken($contexte['token'])->postJson("/api/v1/evaluations/{$evaluation->id}/notes", [
+            'notes' => [['inscription_id' => $contexte['inscription']->id, 'absent' => true]],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('notes', [
+            'evaluation_id' => $evaluation->id,
+            'inscription_id' => $contexte['inscription']->id,
+            'valeur' => null,
+            'absent' => true,
+        ]);
     }
 }

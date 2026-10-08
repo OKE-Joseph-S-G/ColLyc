@@ -8,6 +8,7 @@ use App\Enums\StatutInscription;
 use App\Http\Resources\EleveResource;
 use App\Models\Classe;
 use App\Models\Eleve;
+use App\Rules\ExisteDansLePerimetre;
 use App\Services\AccesEnseignantService;
 use App\Services\ExcelService;
 use App\Services\NotificationService;
@@ -26,6 +27,7 @@ final class EleveController extends Controller
     public function __construct(
         private readonly NotificationService $notifications,
         private readonly AccesEnseignantService $accesEnseignant,
+        private readonly TuteurCompteService $tuteurs,
         private readonly ExcelService $excel,
         private readonly PdfService $pdf,
     ) {}
@@ -87,6 +89,10 @@ final class EleveController extends Controller
                 fn ($q) => $this->limiterAuxClassesEnseignant($q, $request),
             )
             ->when(
+                $this->estParent($request),
+                fn ($q) => $q->whereIn('id', $this->tuteurs->idsEnfants($request->user())),
+            )
+            ->when(
                 $request->filled('recherche'),
                 fn ($q) => $q->where(fn ($qq) => $qq
                     ->where('nom', 'like', '%'.$request->string('recherche').'%')
@@ -124,7 +130,7 @@ final class EleveController extends Controller
             'tuteur_nom' => ['nullable', 'string', 'max:255'],
             'tuteur_telephone' => ['nullable', 'string', 'max:30'],
             'tuteur_email' => ['nullable', 'email'],
-            'classe_id' => ['nullable', 'integer', 'exists:classes,id'],
+            'classe_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Classe::class, 'classe')],
         ]);
 
         $eleve = DB::transaction(function () use ($donnees): Eleve {
@@ -145,7 +151,7 @@ final class EleveController extends Controller
 
         $eleve->load('inscriptions.classe');
 
-        app(TuteurCompteService::class)->assurerCompteTuteur($eleve);
+        $this->tuteurs->assurerCompteTuteur($eleve);
 
         $this->notifierInscription($eleve);
 
@@ -160,6 +166,10 @@ final class EleveController extends Controller
             if ($this->accesEnseignant->idsClasses($request->user())->intersect($classesEleve)->isEmpty()) {
                 abort(403, 'Accès refusé à cet élève.');
             }
+        }
+
+        if ($this->estParent($request) && ! $this->tuteurs->estEnfant($request->user(), $eleve)) {
+            abort(403, 'Accès refusé à cet élève.');
         }
 
         return new EleveResource($eleve->load('inscriptions.classe.niveau'));
@@ -182,7 +192,7 @@ final class EleveController extends Controller
 
         $eleve->update($donnees);
 
-        app(TuteurCompteService::class)->assurerCompteTuteur($eleve);
+        $this->tuteurs->assurerCompteTuteur($eleve);
 
         return new EleveResource($eleve);
     }
@@ -234,7 +244,7 @@ final class EleveController extends Controller
     public function changerClasse(Request $request, Eleve $eleve): EleveResource
     {
         $donnees = $request->validate([
-            'classe_id' => ['required', 'integer', 'exists:classes,id'],
+            'classe_id' => ['required', 'integer', new ExisteDansLePerimetre(Classe::class, 'classe')],
         ]);
 
         $nouvelleClasse = Classe::query()->findOrFail($donnees['classe_id']);
@@ -319,6 +329,11 @@ final class EleveController extends Controller
     private function estEnseignant(Request $request): bool
     {
         return $request->user()?->hasRole(Role::Enseignant) ?? false;
+    }
+
+    private function estParent(Request $request): bool
+    {
+        return $request->user()?->hasRole(Role::Parent) ?? false;
     }
 
     /** Seuls les élèves inscrits (statut actif) dans les classes du prof sont visibles. */

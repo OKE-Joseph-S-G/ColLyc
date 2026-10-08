@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AppartientAUnEtablissement;
 use Database\Factories\ClasseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Classe extends Model
 {
     /** @use HasFactory<ClasseFactory> */
-    use HasFactory;
+    use AppartientAUnEtablissement, HasFactory;
 
     protected $fillable = [
         'nom',
@@ -65,8 +66,17 @@ class Classe extends Model
         return $this->hasMany(Inscription::class);
     }
 
+    /** @return HasMany<EmploiDuTemps, $this> */
+    public function emploiDuTemps(): HasMany
+    {
+        return $this->hasMany(EmploiDuTemps::class);
+    }
+
     protected function casts(): array
     {
-        return [];
+        return [
+            // Horodatage de la dernière publication de la grille aux enseignants.
+            'edt_publie_le' => 'datetime',
+        ];
     }
 }

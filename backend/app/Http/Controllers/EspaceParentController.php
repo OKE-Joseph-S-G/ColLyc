@@ -11,6 +11,7 @@ use App\Models\Frais;
 use App\Models\Inscription;
 use App\Models\Paiement;
 use App\Models\Trimestre;
+use App\Rules\ExisteDansLePerimetre;
 use App\Services\PdfService;
 use App\Services\ScolariteService;
 use App\Services\TuteurCompteService;
@@ -19,8 +20,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 
 final class EspaceParentController extends Controller
 {
@@ -31,7 +30,7 @@ final class EspaceParentController extends Controller
     ) {}
 
     /**
-     * Enfants du parent (dashboard) : inscription en cours + rÃ©sumÃ© du dernier bulletin.
+     * Enfants du parent (dashboard) : inscription en cours + résumé du dernier bulletin.
      */
     public function enfants(Request $request): JsonResponse
     {
@@ -67,7 +66,7 @@ final class EspaceParentController extends Controller
     public function bulletinsEnfant(Request $request, Eleve $eleve): AnonymousResourceCollection
     {
         if (! $this->tuteur->estEnfant($request->user(), $eleve)) {
-            abort(404, 'Ã‰lÃ¨ve introuvable pour ce compte.');
+            abort(404, 'Élève introuvable pour ce compte.');
         }
 
         $this->scolarite->bloquerSiFraisImpayes($eleve);
@@ -89,17 +88,17 @@ final class EspaceParentController extends Controller
     }
 
     /**
-     * PalmarÃ¨s vu par un parent :
+     * Palmarès vu par un parent :
      * â€” rang de son/ses enfant(s) dans la classe ;
-     * â€” top 3 de la/les class(es) concernÃ©e(s) ;
+     * - Top 3 de la/les class(es) concernée(s) ;
      * â€” 1er de chaque promotion (classe) pour le trimestre ;
-     * â€” 1er de l'Ã©tablissement (meilleure MG parmi les premiers).
+     * - 1er de l'établissement (meilleure MG parmi les premiers).
      */
     public function palmares(Request $request): JsonResponse
     {
         $donnees = $request->validate([
-            'trimestre_id' => ['nullable', 'integer', 'exists:trimestres,id'],
-            'eleve_id' => ['nullable', 'integer', 'exists:eleves,id'],
+            'trimestre_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
+            'eleve_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Eleve::class)],
         ]);
 
         $trimestreId = $donnees['trimestre_id'] ?? $this->trimestreCourant()?->id;
@@ -130,7 +129,7 @@ final class EspaceParentController extends Controller
         $premiersClasses = Bulletin::query()
             ->where('trimestre_id', $trimestreId)
             ->where('rang', 1)
-            ->with(['inscription.eleve', 'inscription.classe:id,nom'])
+            ->with(['inscription.eleve', 'inscription.classe:id,nom', 'trimestre.anneeScolaire'])
             ->orderByDesc('moyenne_generale')
             ->get();
 
@@ -155,13 +154,13 @@ final class EspaceParentController extends Controller
                 'top_classes' => BulletinResource::collection($topClasses),
                 'premiers_classes' => BulletinResource::collection($premiersClasses),
                 'premier_etablissement' => $premierEtablissement
-                    ? new BulletinResource($premierEtablissement->loadMissing(['inscription.eleve', 'inscription.classe:id,nom']))
+                    ? new BulletinResource($premierEtablissement->loadMissing(['inscription.eleve', 'inscription.classe:id,nom', 'trimestre.anneeScolaire']))
                     : null,
             ],
         ]);
     }
 
-    /** Le bulletin d'un enfant (rang et moyenne) pour un trimestre donnÃ©. */
+    /** Le bulletin d'un enfant (rang et moyenne) pour un trimestre donné. */
     private function dernierBulletin(Eleve $eleve, int $trimestreId): ?Bulletin
     {
         return Bulletin::query()
@@ -172,7 +171,7 @@ final class EspaceParentController extends Controller
             ->first();
     }
 
-    /** Top 3 par classe concernÃ©e (les enfants du parent). */
+    /** Top 3 par classe concernée (les enfants du parent). */
     private function topParClasse(int $trimestreId, Collection $classesIds): Collection
     {
         $top = new Collection;
@@ -184,7 +183,7 @@ final class EspaceParentController extends Controller
                     ->whereIn('inscription_id', function ($q) use ($classeId): void {
                         $q->select('id')->from('inscriptions')->where('classe_id', $classeId);
                     })
-                    ->with(['inscription.eleve', 'inscription.classe:id,nom'])
+                    ->with(['inscription.eleve', 'inscription.classe:id,nom', 'trimestre.anneeScolaire'])
                     ->orderBy('rang')
                     ->limit(3)
                     ->get(),
@@ -204,15 +203,15 @@ final class EspaceParentController extends Controller
         return Trimestre::query()->where('actif', true)->first() ?? Trimestre::query()->latest('id')->first();
     }
 
-    /** Un parent n'accÃ¨de qu'aux Ã©lÃ¨ves qui lui sont rattachÃ©s. */
+    /** Un parent n'accède qu'aux élèves qui lui sont rattachés. */
     private function verifierEnfant(Request $request, Eleve $eleve): void
     {
         if (! $this->tuteur->estEnfant($request->user(), $eleve)) {
-            abort(404, 'Ã‰lÃ¨ve introuvable pour ce compte.');
+            abort(404, 'Élève introuvable pour ce compte.');
         }
     }
 
-    /** Situation financiÃ¨re d'un enfant : frais de l'annÃ©e + paiements du parent. */
+    /** Situation financière d'un enfant : frais de l'année + paiements du parent. */
     public function situationFinanciere(Request $request, Eleve $eleve): JsonResponse
     {
         $this->verifierEnfant($request, $eleve);
@@ -238,6 +237,7 @@ final class EspaceParentController extends Controller
                     'libelle' => $frais->libelle,
                     'montant' => $frais->montant,
                     'obligatoire' => (bool) $frais->obligatoire,
+                    'echeance' => $frais->echeance?->toDateString(),
                     'paye' => $paye,
                     'en_attente' => $enAttente,
                     'restant' => max(0, $frais->montant - ($paye + $enAttente)),
@@ -269,57 +269,7 @@ final class EspaceParentController extends Controller
         ]);
     }
 
-    /**
-     * Paiement en ligne d'un frais : crÃ©e une demande en attente de validation
-     * par la direction (simulation de passerelle â€” rÃ©fÃ©rence de transaction).
-     */
-    public function payerEnLigne(Request $request, Eleve $eleve): JsonResponse
-    {
-        $this->verifierEnfant($request, $eleve);
-
-        $donnees = $request->validate([
-            'frais_id' => ['required', 'integer', 'exists:frais,id'],
-        ]);
-
-        $frais = Frais::query()->findOrFail($donnees['frais_id']);
-
-        $paye = (int) $eleve->paiements()
-            ->where('frais_id', $frais->id)
-            ->where('statut', 'paye')
-            ->sum('montant');
-        $enAttente = (int) $eleve->paiements()
-            ->where('frais_id', $frais->id)
-            ->where('statut', 'en_attente')
-            ->sum('montant');
-        $restant = $frais->montant - ($paye + $enAttente);
-
-        if ($restant <= 0) {
-            throw ValidationException::withMessages([
-                'frais_id' => 'Ces frais sont dÃ©jÃ  rÃ©glÃ©s.',
-            ]);
-        }
-
-        $paiement = $eleve->paiements()->create([
-            'frais_id' => $frais->id,
-            'montant' => $restant,
-            'date_paiement' => now()->toDateString(),
-            'mode_paiement' => 'carte_ou_mobile',
-            'reference' => 'REF-'.strtoupper(Str::random(10)),
-            'statut' => 'en_attente',
-        ]);
-
-        return response()->json([
-            'data' => [
-                'id' => $paiement->id,
-                'montant' => $paiement->montant,
-                'reference' => $paiement->reference,
-                'statut' => $paiement->statut,
-                'message' => 'Paiement en ligne enregistrÃ©. Il sera validÃ© par la direction dÃ¨s rÃ©ception des fonds.',
-            ],
-        ], 201);
-    }
-
-    /** RÃ©capitulatif annuel d'un enfant (tous trimestres). */
+    /** Récapitulatif annuel d'un enfant (tous trimestres). */
     public function recapEnfant(Request $request, Eleve $eleve): JsonResponse
     {
         $this->verifierEnfant($request, $eleve);
@@ -360,7 +310,7 @@ final class EspaceParentController extends Controller
         ]);
     }
 
-    /** RelevÃ© annuel imprimable (PDF) d'un enfant. */
+    /** Relevé annuel imprimable (PDF) d'un enfant. */
     public function recapEnfantPdf(Request $request, Eleve $eleve): Response
     {
         $this->verifierEnfant($request, $eleve);
@@ -382,7 +332,7 @@ final class EspaceParentController extends Controller
         return $this->pdf->depuisVue($vue, 'releve-'.$eleve->matricule.'.pdf');
     }
 
-    /** Alertes IA Ã©mises pour un enfant (absences, notes, conduite...). */
+    /** Alertes IA émises pour un enfant (absences, notes, conduite...). */
     public function alertesEnfant(Request $request, Eleve $eleve): JsonResponse
     {
         $this->verifierEnfant($request, $eleve);

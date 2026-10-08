@@ -25,6 +25,7 @@ class EleveFactory extends Factory
             'nationalite' => 'Béninoise',
             'tuteur_nom' => $this->faker->name(),
             'tuteur_telephone' => '+2299'.str_pad((string) random_int(0, 99999999), 8, '0', STR_PAD_LEFT),
+            'etablissement_id' => EtablissementFactory::etablissementDuScenario()->id,
         ];
     }
 

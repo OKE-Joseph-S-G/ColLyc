@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\Decision;
 use App\Enums\Mention;
+use App\Models\Concerns\AppartientAUnEtablissementVia;
 use Database\Factories\BulletinFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,7 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Bulletin extends Model
 {
     /** @use HasFactory<BulletinFactory> */
-    use HasFactory;
+    use AppartientAUnEtablissementVia, HasFactory;
 
     protected $fillable = [
         'inscription_id',
@@ -32,6 +33,17 @@ class Bulletin extends Model
         'appreciation_direction',
         'genere_le',
     ];
+
+    /**
+     * Cette table ne porte pas de colonne `etablissement_id` : elle appartient
+     * à l'établissement de l'élève inscrit.
+     *
+     * @return list<array{0: string, 1: class-string<Model>}>
+     */
+    public static function cheminVersEtablissement(): array
+    {
+        return static::viaInscription('inscription_id');
+    }
 
     /** @return BelongsTo<Inscription, $this> */
     public function inscription(): BelongsTo

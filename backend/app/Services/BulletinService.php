@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\Cycle;
 use App\Enums\Decision;
 use App\Enums\Mention;
 use App\Enums\NoteStatut;
@@ -42,6 +43,9 @@ final class BulletinService
         if ($inscriptions->isEmpty()) {
             return collect();
         }
+
+        // Cycle de la classe : il fixe le plancher de redoublement (arrêté n°012).
+        $cycle = $classe->niveau?->cycle ?? Cycle::Premier;
 
         $programme = $this->chargerProgramme($classe);
         $notesParInscription = $this->chargerNotes($inscriptions, $trimestre);
@@ -95,6 +99,7 @@ final class BulletinService
             $rangGeneral,
             $estSemestre2,
             $moyennesSem1,
+            $cycle,
         ): Collection {
             $bulletins = new EloquentCollection;
 
@@ -120,7 +125,7 @@ final class BulletinService
                     $rangsAnnuels = $this->classement->attribuerRangs($rowsAnnuels)->keyBy('id');
                     foreach ($donneesAnnuelles as $inscId => &$d) {
                         $d['rang_annuel'] = $rangsAnnuels[$inscId]['rang'] ?? null;
-                        $d['decision_annuelle'] = Decision::depuisMoyenne($d['moyenne_annuelle'])->label();
+                        $d['decision_annuelle'] = Decision::depuisMoyenne($d['moyenne_annuelle'], $cycle)->label();
                     }
                 }
             }
@@ -139,7 +144,7 @@ final class BulletinService
                         'rang' => $synthese['rang'],
                         'effectif_classe' => $inscriptions->count(),
                         'mention' => Mention::depuisMoyenne($synthese['moyenne_generale'])?->value,
-                        'decision' => Decision::depuisMoyenne($synthese['moyenne_generale'])->value,
+                        'decision' => Decision::depuisMoyenne($synthese['moyenne_generale'], $cycle)->value,
                         'genere_le' => now(),
                         // Champs annuels (null si ce n'est pas le Semestre 2)
                         'moyenne_semestre_precedent' => $annuel['moyenne_semestre_precedent'] ?? null,

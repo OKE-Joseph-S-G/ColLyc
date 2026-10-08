@@ -10,13 +10,21 @@ use Illuminate\Support\Facades\Schema;
 
 final class SmsService
 {
-    /** Envoie un SMS au tuteur. Retourne false en cas d'échec. */
-    public function envoyer(string $telephone, string $message): bool
+    /**
+     * Envoie un SMS au tuteur. Retourne false en cas d'échec.
+     *
+     * `$etablissementId` doit être fourni dès qu'on n'est pas dans une requête
+     * authentifiée (job en file d'attente, commande planifiée) : hors de ce
+     * contexte, le périmètre d'établissement ne s'applique pas et la lecture
+     * retomberait sur la configuration d'une autre école — solde et jetons
+     * compris. Le passer explicitement rattache l'envoi à son école.
+     */
+    public function envoyer(string $telephone, string $message, ?int $etablissementId = null): bool
     {
         $message = $this->normaliser($message);
         $telephone = $this->normaliserTelephone($telephone);
 
-        $config = $this->configBdd();
+        $config = $this->configBdd($etablissementId);
         $driver = $this->driver($config);
 
         // Le solde n'est vérifié que lorsque la configuration est passée en base
@@ -41,12 +49,23 @@ final class SmsService
         return $ok;
     }
 
-    /** Config SMS passée en base (interface) ; null si le singleton n'existe pas encore. */
-    private function configBdd(): ?ConfigSms
+    /**
+     * Config SMS passée en base (interface) ; null si elle n'existe pas encore.
+     *
+     * Un établissement explicite l'emporte : c'est le seul moyen d'être sûr de
+     * lire la bonne ligne quand l'appel vient d'un traitement sans compte
+     * connecté. Sans identifiant, on s'en remet au périmètre ambiant, qui ne
+     * restreint la requête que dans une requête authentifiée.
+     */
+    private function configBdd(?int $etablissementId = null): ?ConfigSms
     {
         try {
             if (! Schema::hasTable('config_sms')) {
                 return null;
+            }
+
+            if ($etablissementId !== null) {
+                return ConfigSms::query()->deLEtablissement($etablissementId)->first();
             }
 
             return ConfigSms::query()->first();

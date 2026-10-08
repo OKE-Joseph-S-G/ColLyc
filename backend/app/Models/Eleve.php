@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\Sexe;
+use App\Models\Concerns\AppartientAUnEtablissement;
 use Database\Factories\EleveFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Eleve extends Model
 {
     /** @use HasFactory<EleveFactory> */
-    use HasFactory, SoftDeletes;
+    use AppartientAUnEtablissement, HasFactory, SoftDeletes;
 
     protected $fillable = [
         'matricule',

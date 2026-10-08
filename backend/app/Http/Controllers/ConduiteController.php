@@ -6,6 +6,7 @@ use App\Models\Classe;
 use App\Models\Conduite;
 use App\Models\Inscription;
 use App\Models\Trimestre;
+use App\Rules\ExisteDansLePerimetre;
 use App\Services\AccesEnseignantService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -64,9 +65,9 @@ final class ConduiteController extends Controller
     public function enregistrer(Request $request): JsonResponse
     {
         $donnees = $request->validate([
-            'trimestre_id' => ['required', 'integer', 'exists:trimestres,id'],
+            'trimestre_id' => ['required', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
             'conduites' => ['required', 'array', 'min:1'],
-            'conduites.*.inscription_id' => ['required', 'integer', 'exists:inscriptions,id'],
+            'conduites.*.inscription_id' => ['required', 'integer', new ExisteDansLePerimetre(Inscription::class)],
             'conduites.*.note' => ['required', 'numeric', 'min:0', 'max:20'],
             'conduites.*.observation' => ['nullable', 'string', 'max:1000'],
         ]);

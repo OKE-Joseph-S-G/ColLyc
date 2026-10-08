@@ -9,6 +9,7 @@ use App\Models\AnneeScolaire;
 use App\Models\Bulletin;
 use App\Models\Classe;
 use App\Models\ClasseMatiere;
+use App\Models\ConfigSms;
 use App\Models\Eleve;
 use App\Models\Enseignant;
 use App\Models\Etablissement;
@@ -21,9 +22,12 @@ use App\Models\Note;
 use App\Models\Paiement;
 use App\Models\Trimestre;
 use App\Models\User;
+use Database\Factories\EtablissementFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -38,7 +42,7 @@ class GestionScolariteTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::factory()->create(['role' => 'super_admin']);
+        $this->admin = User::factory()->create(['role' => Role::Directeur->value]);
     }
 
     private function login(): string
@@ -57,7 +61,7 @@ class GestionScolariteTest extends TestCase
 
         return Classe::factory()
             ->for(Niveau::factory()->create())
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['nom' => $nom, 'annee_scolaire_id' => $annee->id]);
     }
 
@@ -81,6 +85,113 @@ class GestionScolariteTest extends TestCase
 
         $reponse->assertOk()->assertJsonPath('data.nom', '5ème B');
         $this->assertDatabaseHas('classes', ['id' => $classe->id, 'nom' => '5ème B', 'effectif_max' => 45]);
+    }
+
+    public function test_une_direction_ne_peut_pas_creer_une_classe_dans_un_autre_etablissement(): void
+    {
+        $direction = User::factory()->create([
+            'role' => 'directeur',
+            'etablissement_id' => EtablissementFactory::etablissementDuScenario()->id,
+        ]);
+        $etablissementEtranger = Etablissement::factory()->create();
+        $annee = AnneeScolaire::factory()->create();
+        $niveau = Niveau::factory()->create();
+
+        $reponse = $this->actingAs($direction)->postJson('/api/v1/classes', [
+            'nom' => '6ème Z',
+            'niveau_id' => $niveau->id,
+            'etablissement_id' => $etablissementEtranger->id,
+            'annee_scolaire_id' => $annee->id,
+        ]);
+
+        $reponse->assertCreated();
+
+        $this->assertDatabaseHas('classes', [
+            'nom' => '6ème Z',
+            'etablissement_id' => $direction->etablissement_id,
+        ]);
+        $this->assertDatabaseMissing('classes', [
+            'nom' => '6ème Z',
+            'etablissement_id' => $etablissementEtranger->id,
+        ]);
+    }
+
+    public function test_une_direction_ne_peut_pas_deplacer_une_classe_hors_de_son_etablissement(): void
+    {
+        $direction = User::factory()->create([
+            'role' => 'directeur',
+            'etablissement_id' => EtablissementFactory::etablissementDuScenario()->id,
+        ]);
+        $classeEtrangere = Classe::factory()
+            ->for(Niveau::factory()->create())
+            ->for(Etablissement::factory())
+            ->create(['nom' => '5ème A', 'annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
+
+        $this->actingAs($direction)->putJson("/api/v1/classes/{$classeEtrangere->id}", [
+            'etablissement_id' => $direction->etablissement_id,
+        ])->assertNotFound();
+
+        $this->assertDatabaseHas('classes', [
+            'id' => $classeEtrangere->id,
+            'etablissement_id' => $classeEtrangere->etablissement_id,
+        ]);
+    }
+
+    public function test_une_direction_ne_peut_pas_modifier_une_classe_d_une_autre_etablissement(): void
+    {
+        $direction = User::factory()->create([
+            'role' => 'directeur',
+            'etablissement_id' => EtablissementFactory::etablissementDuScenario()->id,
+        ]);
+        $classeEtrangere = Classe::factory()
+            ->for(Niveau::factory()->create())
+            ->for(Etablissement::factory())
+            ->create(['nom' => '4ème A', 'annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
+
+        // 404 et non 403 : la classe est hors périmètre, donc invisible. Répondre
+        // « interdit » confirmerait au directeur qu'elle existe ailleurs.
+        $this->actingAs($direction)->putJson("/api/v1/classes/{$classeEtrangere->id}", [
+            'nom' => '4ème B',
+        ])->assertNotFound();
+
+        $this->assertDatabaseHas('classes', ['id' => $classeEtrangere->id, 'nom' => '4ème A']);
+    }
+
+    public function test_la_direction_ne_peut_pas_gerer_la_classe_d_une_autre_ecole(): void
+    {
+        // Le compte de direction appartient à une école : il ne gère que ses
+        // classes. L'administration plateforme ne les gère pas non plus, elle
+        // supervise par des compteurs. Personne, dans ColLyc, n'a de compte
+        // capable d'écrire dans le dossier d'un autre collège.
+        $autre = Etablissement::factory()->create();
+        $classe = Classe::factory()
+            ->for(Niveau::factory()->create())
+            ->for($autre)
+            ->create([
+                'nom' => '3ème A',
+                'annee_scolaire_id' => AnneeScolaire::factory()->create(['etablissement_id' => $autre->id])->id,
+            ]);
+
+        // 404 et non 403 pour la direction : la classe n'existe pas dans son
+        // périmètre, et confirmer qu'elle existe ailleurs serait déjà une fuite.
+        $this->withToken($this->login())
+            ->putJson("/api/v1/classes/{$classe->id}", ['nom' => '3ème B'])
+            ->assertNotFound();
+
+        // 403 pour l'administration plateforme : elle n'est pas dans le périmètre
+        // de cette école, mais elle n'est pas censée rien ignorer de son parc.
+        $plateforme = User::factory()->create(['role' => Role::SuperAdmin]);
+        Auth::forgetGuards();
+
+        $this->actingAs($plateforme)
+            ->putJson("/api/v1/classes/{$classe->id}", ['nom' => '3ème B'])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('classes', [
+            'id' => $classe->id,
+            'nom' => '3ème A',
+            'etablissement_id' => $autre->id,
+        ]);
     }
 
     public function test_supprimer_une_classe_vide(): void
@@ -110,9 +221,9 @@ class GestionScolariteTest extends TestCase
     public function test_changement_de_classe_en_cours_dannee(): void
     {
         $annee = AnneeScolaire::factory()->create();
-        $classeA = Classe::factory()->for(Niveau::factory()->create())->for(Etablissement::factory())
+        $classeA = Classe::factory()->for(Niveau::factory()->create())->for(EtablissementFactory::etablissementDuScenario())
             ->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
-        $classeB = Classe::factory()->for(Niveau::factory()->create())->for(Etablissement::factory())
+        $classeB = Classe::factory()->for(Niveau::factory()->create())->for(EtablissementFactory::etablissementDuScenario())
             ->create(['nom' => '6ème B', 'annee_scolaire_id' => $annee->id]);
         $eleve = Eleve::factory()->create();
         $inscription = $this->inscrire($eleve, $classeA);
@@ -222,6 +333,60 @@ class GestionScolariteTest extends TestCase
         $this->assertSame(30000, $impayes[0]['paye']);
         $this->assertSame(20000, $impayes[0]['restant']);
         $this->assertSame($classe->nom, $impayes[0]['classe']);
+    }
+
+    public function test_impayes_agrege_en_une_requete_sans_boucle(): void
+    {
+        $annee = AnneeScolaire::factory()->create(['active' => true]);
+        $classe = $this->classe('3ème B');
+        $classe->update(['annee_scolaire_id' => $annee->id]);
+        Frais::factory()->create(['annee_scolaire_id' => $annee->id, 'montant' => 50000]);
+
+        $this->inscrire(Eleve::factory()->create(), $classe);
+
+        $token = $this->login();
+
+        // Requête d'échauffement (jeton / middleware) hors mesure.
+        $this->withToken($token)->getJson("/api/v1/paiements/impayes?annee_scolaire_id={$annee->id}")->assertOk();
+
+        $compterRequetes = function () use ($annee, $token): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+
+            $this->withToken($token)
+                ->getJson("/api/v1/paiements/impayes?annee_scolaire_id={$annee->id}")
+                ->assertOk();
+
+            $nombre = $this->requetesMetier();
+            DB::disableQueryLog();
+
+            return $nombre;
+        };
+
+        $requetesAvecUnEleve = $compterRequetes();
+
+        // Cinq élèves supplémentaires : le nombre de requêtes doit rester constant.
+        foreach (range(1, 5) as $index) {
+            $this->inscrire(Eleve::factory()->create(), $classe);
+        }
+
+        $this->assertSame($requetesAvecUnEleve, $compterRequetes());
+    }
+
+    /**
+     * Requêtes déclenchées par la fonctionnalité, hors authentification.
+     *
+     * Sanctum résout le porteur du jeton, puis le scope d'établissement recharge
+     * parfois le même utilisateur : ce coût est identique à chaque requête et ne
+     * dit rien du nombre de requêtes dues aux données.
+     */
+    private function requetesMetier(): int
+    {
+        return count(array_filter(
+            DB::getQueryLog(),
+            static fn (array $requete): bool => ! str_contains($requete['query'], 'personal_access_tokens')
+                && ! str_starts_with($requete['query'], 'select * from `users` where `users`.`id` = ?'),
+        ));
     }
 
     public function test_communication_email_aux_tuteurs(): void
@@ -377,7 +542,7 @@ class GestionScolariteTest extends TestCase
         $this->assertSame('aucun_destinataire_sms', $reponse->json('data.statut'));
     }
 
-    public function test_flux_complet_rechargement_sms_fedapay(): void
+    public function test_flux_complet_de_demande_et_attribution_de_credits_sms(): void
     {
         Mail::fake();
         config(['services.sms.driver' => 'smspartner']);
@@ -386,83 +551,126 @@ class GestionScolariteTest extends TestCase
 
         $token = $this->login();
 
+        // L'école règle son fournisseur : ni le prix du SMS ni son solde ne
+        // sortent de ses mains.
         $config = $this->withToken($token)->putJson('/api/v1/sms/configuration', [
             'driver' => 'smspartner',
             'sender' => 'ColLyc',
             'smspartner_api_key' => 'cle-smspartner-test',
-            'prix_unitaire_fcfa' => 25,
-            'commission_pourcentage' => 0,
-            'passeur' => 'fedapay',
-            'passeur_public' => 'pk-test',
-            'passeur_secret' => 'sk-test',
         ])->assertOk()->json('data');
 
-        $this->assertSame(25, $config['prix_unitaire_fcfa']);
+        $this->assertSame(0, $config['prix_unitaire_fcfa']);
 
-        Http::fake([
-            'api.fedapay.com/v1/transactions/*/token' => Http::response(['token' => 'tok-feda', 'url' => 'https://pay.fedapay.com/paiement-feda'], 200),
-            'api.fedapay.com/v1/transactions' => Http::response(['id' => 42, 'reference' => 'trx-42'], 201),
-        ]);
-
-        $reponse = $this->withToken($token)->postJson('/api/v1/sms/rechargements', [
+        // Sans tarif, la demande n'a aucun sens : 5000 FCFA de quoi ?
+        $this->withToken($token)->postJson('/api/v1/sms/rechargements', [
             'montant_fcfa' => 5000,
-        ])->assertCreated();
+        ])->assertUnprocessable()->assertJsonPath('code', 'tarif_absent');
 
-        $recharge = $reponse->json('data');
+        $plateforme = User::factory()->create([
+            'role' => Role::SuperAdmin->value,
+            'etablissement_id' => null,
+        ]);
+        $tokenPlateforme = $this->postJson('/api/v1/auth/login', [
+            'email' => $plateforme->email,
+            'password' => 'password',
+        ])->json('token');
 
+        Auth::forgetGuards();
+        $this->withToken($tokenPlateforme)
+            ->putJson("/api/v1/plateforme/sms/ecoles/{$this->admin->etablissement_id}/tarif", [
+                'prix_unitaire_fcfa' => 25,
+            ])
+            ->assertOk();
+
+        // Le directeur verse sur un compte ColLyc, puis déclare l'opération.
+        Auth::forgetGuards();
+        $recharge = $this->withToken($token)->postJson('/api/v1/sms/rechargements', [
+            'montant_fcfa' => 5000,
+            'reference_versement' => 'OM-2610-7788',
+        ])->assertCreated()->json('data');
+
+        // 5000 / 25, sans commission : le montant achète des SMS, pas un bonus.
         $this->assertSame(200, $recharge['quantite_sms']);
-        $this->assertSame('https://pay.fedapay.com/paiement-feda', $reponse->json('pay_url'));
-
-        Http::assertSent(function ($requete) {
-            return str_contains($requete->url(), 'api.fedapay.com/v1/transactions')
-                && ! str_contains($requete->url(), '/token')
-                && $requete->hasHeader('Authorization', 'Bearer sk-test')
-                && $requete['amount'] === 5000
-                && $requete['currency']['iso'] === 'XOF';
-        });
-
-        // Impossible de traiter tant que le paiement n'est pas confirmé
-        $this->withToken($token)->postJson("/api/v1/sms/rechargements/{$recharge['id']}/traiter")
-            ->assertUnprocessable();
-
-        // Webhook FedaPay : transaction approuvée
-        $this->postJson('/api/v1/sms/rechargements/notify', [
-            'reference' => $recharge['reference'],
-            'event' => 'transaction.approved',
-        ])->assertJson(['received' => true]);
-
-        $this->assertDatabaseHas('sms_rechargements', ['id' => $recharge['id'], 'statut' => 'payee']);
+        $this->assertSame('en_attente', $recharge['statut']);
+        $this->assertSame('OM-2610-7788', $recharge['reference_versement']);
+        $this->assertDatabaseHas('sms_rechargements', [
+            'id' => $recharge['id'],
+            'statut' => 'en_attente',
+        ]);
         $this->assertDatabaseCount('notifications', 1);
 
-        // La direction rechargé SMSPartner puis traite la demande → solde crédité
-        $traite = $this->withToken($token)->postJson("/api/v1/sms/rechargements/{$recharge['id']}/traiter")
-            ->assertOk()->json();
+        // Une direction déclare, elle ne crédite pas : c'est la plateforme qui
+        // regarde l'Orange Money avant d'ouvrir les SMS.
+        $this->withToken($token)
+            ->postJson("/api/v1/plateforme/sms/rechargements/{$recharge['id']}/activer")
+            ->assertForbidden();
 
-        $this->assertSame('traitee', $traite['data']['statut']);
-        $this->assertSame(200, $traite['solde_sms']);
-        $this->assertDatabaseHas('config_sms', ['id' => 1, 'solde_sms' => 200]);
+        $credit = $this->withToken($tokenPlateforme)
+            ->postJson("/api/v1/plateforme/sms/rechargements/{$recharge['id']}/activer")
+            ->assertOk()
+            ->assertJsonPath('solde_sms', 200)
+            ->assertJsonPath('data.statut', 'traitee');
+
+        $this->assertSame(200, $credit->json('solde_sms'));
+        $this->assertDatabaseHas('config_sms', [
+            'etablissement_id' => $this->admin->etablissement_id,
+            'solde_sms' => 200,
+        ]);
+        $this->assertDatabaseHas('sms_rechargements', [
+            'id' => $recharge['id'],
+            'statut' => 'traitee',
+            'traite_par_id' => $plateforme->id,
+        ]);
+
+        // Un deuxième appui ne crédite pas deux fois le même versement.
+        $this->withToken($tokenPlateforme)
+            ->postJson("/api/v1/plateforme/sms/rechargements/{$recharge['id']}/activer")
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'demande_deja_traitee');
+
+        $this->assertDatabaseHas('config_sms', [
+            'etablissement_id' => $this->admin->etablissement_id,
+            'solde_sms' => 200,
+        ]);
+
+        // ColLyc a été prévenu de la demande, la direction de l'attribution.
+        $this->assertDatabaseCount('notifications', 2);
     }
 
-    public function test_marge_rechargement_appliquee_et_cachee_au_client(): void
+    public function test_configuration_sms_affiche_le_tarif_et_masque_les_jetons(): void
     {
         config(['services.sms.driver' => 'smspartner']);
         Http::clearResolvedInstances();
         app()->forgetInstance('illuminate.http.client.factory');
 
-        $superToken = $this->login();
+        $token = $this->login();
 
-        $this->withToken($superToken)->putJson('/api/v1/sms/configuration', [
+        $this->withToken($token)->putJson('/api/v1/sms/configuration', [
             'driver' => 'smspartner',
             'sender' => 'ColLyc',
             'smspartner_api_key' => 'cle-smspartner-test',
-            'prix_unitaire_fcfa' => 25,
-            'commission_pourcentage' => 10,
-            'passeur' => 'fedapay',
-            'passeur_public' => 'pk-test',
-            'passeur_secret' => 'sk-test',
         ])->assertOk();
 
-        // Un client (parent) lit la configuration : la marge et les jetons sont masqués
+        // Le tarif vient de la plateforme : c'est elle qui dit ce que vaut un SMS.
+        $plateforme = User::factory()->create([
+            'role' => Role::SuperAdmin->value,
+            'etablissement_id' => null,
+        ]);
+        $tokenPlateforme = $this->postJson('/api/v1/auth/login', [
+            'email' => $plateforme->email,
+            'password' => 'password',
+        ])->json('token');
+
+        Auth::forgetGuards();
+        $this->withToken($tokenPlateforme)
+            ->putJson("/api/v1/plateforme/sms/ecoles/{$this->admin->etablissement_id}/tarif", [
+                'prix_unitaire_fcfa' => 25,
+            ])
+            ->assertOk();
+
+        // Un parent lit la configuration : prix et solde sont publics (c'est
+        // l'école qui annonce ce que coûte un SMS), la clé du fournisseur ne
+        // l'est jamais — et une famille ne déclare aucun versement.
         $parent = User::factory()->create(['role' => 'parent']);
         $reponse = $this->postJson('/api/v1/auth/login', [
             'email' => $parent->email,
@@ -475,26 +683,19 @@ class GestionScolariteTest extends TestCase
         Auth::forgetGuards();
 
         $configVisible = $this->withToken($parentToken)->getJson('/api/v1/sms/configuration')->assertOk()->json('data');
-        $this->assertSame('', $configVisible['commission_pourcentage']);
-        $this->assertSame('', $configVisible['smspartner_api_key']);
-        $this->assertSame('', $configVisible['passeur_secret']);
         $this->assertSame(25, $configVisible['prix_unitaire_fcfa']);
+        $this->assertSame('', $configVisible['smspartner_api_key']);
+        $this->assertSame('', $configVisible['onoff_token']);
 
-        Http::fake(['*/api.fedapay.com/*' => Http::response(['id' => 7, 'reference' => 'trx-7'], 201)]);
-
-        $recharge = $this->withToken($parentToken)->postJson('/api/v1/sms/rechargements', [
+        $this->withToken($parentToken)->postJson('/api/v1/sms/rechargements', [
             'montant_fcfa' => 3000,
-        ])->assertCreated()->json('data');
+        ])->assertForbidden();
 
-        // 3000 FCFA − 10 % = 2700 FCFA → 2700 / 25 = 108 SMS crédités (marge invisible)
-        $this->assertSame(3000, $recharge['montant_fcfa']);
-        $this->assertSame(108, $recharge['quantite_sms']);
-        $this->assertDatabaseHas('sms_rechargements', ['id' => $recharge['id'], 'montant_fcfa' => 3000, 'quantite_sms' => 108]);
-
-        // La direction, elle, voit toujours la marge dans sa configuration
+        // La direction, elle, voit les jetons du fournisseur qu'elle a choisi.
         Auth::forgetGuards();
-        $configDirection = $this->withToken($superToken)->getJson('/api/v1/sms/configuration')->assertOk()->json('data');
-        $this->assertSame(10, $configDirection['commission_pourcentage']);
+        $configDirection = $this->withToken($token)->getJson('/api/v1/sms/configuration')->assertOk()->json('data');
+        $this->assertSame('cle-smspartner-test', $configDirection['smspartner_api_key']);
+        $this->assertSame(25, $configDirection['prix_unitaire_fcfa']);
     }
 
     public function test_envoi_sms_verifie_le_solde_base(): void
@@ -509,8 +710,6 @@ class GestionScolariteTest extends TestCase
             'driver' => 'smspartner',
             'sender' => 'ColLyc',
             'smspartner_api_key' => 'cle-smspartner-test',
-            'prix_unitaire_fcfa' => 25,
-            'passeur' => 'simulation',
         ])->assertOk()->json('data.id');
 
         $eleve = Eleve::factory()->create([
@@ -529,15 +728,10 @@ class GestionScolariteTest extends TestCase
         $this->assertSame('erreur', $envoi->json('data.statut'));
         Http::assertNothingSent();
 
-        // solde crédité → envoi OK et un SMS déduit
-        $this->withToken($token)->putJson('/api/v1/sms/configuration', [
-            'driver' => 'smspartner',
-            'sender' => 'ColLyc',
-            'smspartner_api_key' => 'cle-smspartner-test',
-            'prix_unitaire_fcfa' => 25,
-            'solde_sms' => 3,
-            'passeur' => 'simulation',
-        ])->assertOk();
+        // Le solde ne se règle pas dans le formulaire de l'école : il arrive
+        // après un versement vérifié par la plateforme. Le test le pose en
+        // base, comme le ferait une attribution.
+        ConfigSms::query()->whereKey($configId)->update(['solde_sms' => 3]);
 
         Http::fake(['*' => Http::response(['success' => true], 200)]);
 
@@ -622,16 +816,16 @@ class GestionScolariteTest extends TestCase
     {
         $classe = $this->classe('3ème A');
         $trimestre = Trimestre::factory()->for($classe->anneeScolaire)->create(['numero' => 1]);
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
 
         $eleveAdmis = Eleve::factory()->create(['matricule' => 'DEL-001']);
-        $eleveConseil = Eleve::factory()->create(['matricule' => 'DEL-002']);
-        $eleveRedouble = Eleve::factory()->create(['matricule' => 'DEL-003']);
+        $eleveRedouble = Eleve::factory()->create(['matricule' => 'DEL-002']);
+        $eleveReoriente = Eleve::factory()->create(['matricule' => 'DEL-003']);
 
         $lignes = [
             [$eleveAdmis, 12.5],
-            [$eleveConseil, 9.2],
-            [$eleveRedouble, 6.8],
+            [$eleveRedouble, 9.2],
+            [$eleveReoriente, 6.2],
         ];
 
         foreach ($lignes as [$eleve, $moyenne]) {
@@ -653,13 +847,13 @@ class GestionScolariteTest extends TestCase
 
         $this->assertCount(3, $reponse['data']);
         $this->assertSame(1, $reponse['comptes']['admis']);
-        $this->assertSame(1, $reponse['comptes']['conseil']);
         $this->assertSame(1, $reponse['comptes']['redouble']);
+        $this->assertSame(1, $reponse['comptes']['reoriente']);
 
         $decisions = collect($reponse['data'])->pluck('decision')->all();
         $this->assertContains('admis', $decisions);
-        $this->assertContains('conseil', $decisions);
         $this->assertContains('redouble', $decisions);
+        $this->assertContains('reoriente', $decisions);
     }
 
     public function test_orchestrateur_liste_les_coefficients_par_niveau(): void
@@ -668,7 +862,7 @@ class GestionScolariteTest extends TestCase
         $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 6]);
         $classe = Classe::factory()
             ->for($niveau)
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
         $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
         $niveau->matieres()->attach($matiere, [
@@ -699,7 +893,7 @@ class GestionScolariteTest extends TestCase
         $niveau = Niveau::factory()->create();
         $classe = Classe::factory()
             ->for($niveau)
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
         $matiere = Matiere::factory()->create();
         $niveau->matieres()->attach($matiere, [
@@ -732,7 +926,7 @@ class GestionScolariteTest extends TestCase
         $niveau = Niveau::factory()->create();
         $classe = Classe::factory()
             ->for($niveau)
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
 
         $this->withToken($this->login())
@@ -756,7 +950,7 @@ class GestionScolariteTest extends TestCase
         $niveau = Niveau::factory()->create();
         $classe = Classe::factory()
             ->for($niveau)
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
         $matiere = Matiere::factory()->create(['code' => 'LV2']);
 
@@ -777,7 +971,7 @@ class GestionScolariteTest extends TestCase
         $niveau = Niveau::factory()->create();
         $classe = Classe::factory()
             ->for($niveau)
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
         $matiere = Matiere::factory()->create();
         $niveau->matieres()->attach($matiere, [
@@ -806,7 +1000,7 @@ class GestionScolariteTest extends TestCase
         $niveau = Niveau::factory()->create();
         $classe = Classe::factory()
             ->for($niveau)
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
         $matiere = Matiere::factory()->create();
         $niveau->matieres()->attach($matiere, [
@@ -845,7 +1039,7 @@ class GestionScolariteTest extends TestCase
         $niveau = Niveau::factory()->create();
         Classe::factory()
             ->for($niveau)
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
         $utilisee = Matiere::factory()->create();
         $niveau->matieres()->attach($utilisee, ['coefficient' => 1]);
@@ -923,13 +1117,21 @@ class GestionScolariteTest extends TestCase
         $this->assertTrue($compte->doit_changer_mot_de_passe);
         $this->assertDatabaseHas('tuteur_eleves', ['user_id' => $compte->id]);
 
-        // 1re connexion via le matricule de l'enfant
+        // 1re connexion via le matricule de l'enfant : aucun accès complet n'est accordé
         $login = $this->postJson('/api/v1/auth/login', [
             'identifiant' => 'tuteur.dossou@example.com',
             'password' => 'TUT-2026-001',
-        ])->assertOk();
+        ])->assertForbidden();
 
+        $this->assertTrue($login->json('doit_changer_mot_de_passe'));
         $this->assertTrue($login->json('user.doit_changer_mot_de_passe'));
+
+        // Le jeton restreint ne permet que le changement de mot de passe
+        Auth::forgetGuards();
+        $this->withToken($login->json('token'))
+            ->getJson('/api/v1/eleves')
+            ->assertForbidden()
+            ->assertJsonPath('doit_changer_mot_de_passe', true);
 
         // Changement de mot de passe obligatoire
         Auth::forgetGuards();
@@ -965,6 +1167,108 @@ class GestionScolariteTest extends TestCase
             'identifiant' => '01 97 03 33 33',
             'password' => 'password',
         ])->assertOk()->assertJsonPath('user.email', $parent->email);
+    }
+
+    public function test_inscription_parent_cree_compte_et_session(): void
+    {
+        $reponse = $this->postJson('/api/v1/auth/register', [
+            'nom' => 'KOFFI Jeanne',
+            'email' => 'Jeanne.Koffi@Example.com',
+            'password' => 'motdepasse123',
+            'password_confirmation' => 'motdepasse123',
+            'telephone' => '01 97 55 44 33',
+        ])->assertCreated();
+
+        // Le rôle est imposé par le serveur et le mot de passe n'est jamais renvoyé
+        $reponse->assertJsonPath('user.role', 'parent')
+            ->assertJsonPath('user.email', 'jeanne.koffi@example.com')
+            ->assertJsonPath('user.role_libelle', Role::Parent->label())
+            ->assertJsonPath('user.telephone', '+22997554433')
+            ->assertJsonPath('user.doit_changer_mot_de_passe', false)
+            ->assertJsonMissingPath('user.password')
+            ->assertJsonStructure(['token']);
+
+        $user = User::query()->where('email', 'jeanne.koffi@example.com')->firstOrFail();
+        $this->assertSame(Role::Parent, $user->role);
+        $this->assertSame('KOFFI Jeanne', $user->name);
+        $this->assertFalse($user->doit_changer_mot_de_passe);
+        $this->assertTrue(Hash::check('motdepasse123', $user->password));
+
+        // Un client ne peut pas s'attribuer un autre rôle
+        $this->postJson('/api/v1/auth/register', [
+            'nom' => 'USURPATEUR',
+            'email' => 'usurpateur@example.com',
+            'password' => 'motdepasse123',
+            'password_confirmation' => 'motdepasse123',
+            'role' => Role::Directeur->value,
+        ])->assertCreated()->assertJsonPath('user.role', 'parent');
+
+        $this->assertSame(Role::Parent, User::query()->where('email', 'usurpateur@example.com')->value('role'));
+
+        // Le jeton délivré ouvre immédiatement la session (aucune première connexion imposée)
+        $token = $reponse->json('token');
+        $this->withToken($token)->getJson('/api/v1/auth/me')->assertOk();
+    }
+
+    public function test_inscription_refuse_email_deja_prise(): void
+    {
+        User::factory()->create(['email' => 'deja.prise@example.com']);
+
+        $this->postJson('/api/v1/auth/register', [
+            'nom' => 'DOUBLON',
+            'email' => 'deja.prise@example.com',
+            'password' => 'motdepasse123',
+            'password_confirmation' => 'motdepasse123',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['email']);
+
+        $this->assertSame(1, User::query()->where('email', 'deja.prise@example.com')->count());
+    }
+
+    public function test_inscription_refuse_mot_de_passe_trop_court(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            'nom' => 'COURT',
+            'email' => 'court@example.com',
+            'password' => 'court',
+            'password_confirmation' => 'court',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['password']);
+
+        $this->assertDatabaseMissing('users', ['email' => 'court@example.com']);
+    }
+
+    public function test_inscription_refuse_confirmation_non_identique(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            'nom' => 'CONFIRMATION',
+            'email' => 'confirmation@example.com',
+            'password' => 'motdepasse123',
+            'password_confirmation' => 'autre12345',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['password']);
+
+        $this->assertDatabaseMissing('users', ['email' => 'confirmation@example.com']);
+    }
+
+    public function test_parent_ne_voit_pas_les_enfants_d_un_tuteur_partageant_le_meme_email(): void
+    {
+        $parent = User::factory()->create(['role' => Role::Parent, 'email' => 'partage@example.com']);
+
+        // Même email de tuteur, mais AUCUNE liaison explicite dans le pivot
+        $eleveLiPivot = Eleve::factory()->create(['matricule' => 'PIV-001', 'tuteur_email' => 'partage@example.com']);
+        $eleveSansPivot = Eleve::factory()->create(['matricule' => 'PIV-002', 'tuteur_email' => 'partage@example.com']);
+        $parent->eleves()->attach($eleveLiPivot->id);
+
+        $this->actingAs($parent)->getJson('/api/v1/espace/enfants')->assertOk()
+            ->assertJsonPath('data.0.matricule', 'PIV-001')
+            ->assertJsonCount(1, 'data');
+
+        // Ni fiche élève, ni espace enfant, ni dashboard d'établissement
+        // L'annuaire `/eleves` est désormais fermé aux parents (défense en profondeur) :
+        // le parent n'accède qu'à SES enfants via /espace/*, où le pivot fait foi.
+        $this->actingAs($parent)->getJson("/api/v1/eleves/{$eleveLiPivot->id}")->assertForbidden();
+        $this->actingAs($parent)->getJson("/api/v1/eleves/{$eleveSansPivot->id}")->assertForbidden();
+        $this->actingAs($parent)->getJson("/api/v1/espace/enfants/{$eleveLiPivot->id}/alertes")->assertOk();
+        $this->actingAs($parent)->getJson("/api/v1/espace/enfants/{$eleveSansPivot->id}/alertes")->assertNotFound();
+        $this->actingAs($parent)->getJson("/api/v1/espace/enfants/{$eleveSansPivot->id}/bulletins")->assertNotFound();
     }
 
     public function test_login_par_telephone_deux_comptes_meme_numero(): void
@@ -1095,6 +1399,10 @@ class GestionScolariteTest extends TestCase
         $enfantB = Eleve::factory()->create(['matricule' => 'ESP-002', 'tuteur_email' => 'maman@example.com']);
         $autre = Eleve::factory()->create(['matricule' => 'ESP-003', 'tuteur_email' => 'autre@example.com']);
 
+        // Le périmètre d'un parent = pivot tuteur_eleves : un email de tuteur partagé
+        // ne rattache PAS automatiquement un élève au compte.
+        $parent->eleves()->attach([$enfantA->id, $enfantB->id]);
+
         $inscriptionA = $this->inscrire($enfantA, $classe);
         $inscriptionB = $this->inscrire($enfantB, $classe);
         $inscriptionAutre = $this->inscrire($autre, $classe);
@@ -1152,11 +1460,11 @@ class GestionScolariteTest extends TestCase
         $annee = AnneeScolaire::factory()->create();
         $classeA = Classe::factory()
             ->for(Niveau::factory()->create())
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
         $classeB = Classe::factory()
             ->for(Niveau::factory()->create())
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['nom' => '5ème A', 'annee_scolaire_id' => $annee->id]);
         $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1, 'actif' => true]);
 
@@ -1169,6 +1477,8 @@ class GestionScolariteTest extends TestCase
         $enfant = Eleve::factory()->create(['matricule' => 'PAL-001', 'tuteur_email' => 'pere@example.com']);
         $camarade = Eleve::factory()->create(['matricule' => 'PAL-002', 'tuteur_email' => 'x@example.com']);
         $premierB = Eleve::factory()->create(['matricule' => 'PAL-003', 'tuteur_email' => 'y@example.com']);
+
+        $parent->eleves()->attach($enfant->id);
 
         $inscriptions = [
             $this->inscrire($enfant, $classeA),
@@ -1225,7 +1535,7 @@ class GestionScolariteTest extends TestCase
         $directeur = User::factory()->create(['role' => Role::Directeur]);
         Auth::login($directeur);
 
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
 
         $prof = User::factory()->create([
             'role' => Role::Enseignant,
@@ -1269,6 +1579,7 @@ class GestionScolariteTest extends TestCase
         $data = $reponse->json('data');
 
         $this->assertSame($enseignant->matricule, $data['enseignant']['matricule']);
+        $this->assertSame($annee->libelle, $data['annee_scolaire']);
         $this->assertSame($classe->nom, $data['classes_principales'][0]['classe']);
         $this->assertSame(1, $data['classes_principales'][0]['effectif']);
         $this->assertSame(1, $data['classes_principales'][0]['nb_bulletins']);
@@ -1278,11 +1589,11 @@ class GestionScolariteTest extends TestCase
         $this->assertSame($classe->id, $data['cours'][0]['classe_id']);
     }
 
-    public function test_parent_situation_financiere_et_paiement_en_ligne(): void
+    public function test_parent_situation_financiere_et_recu_edite_par_l_ecole(): void
     {
         $directeur = User::factory()->create(['role' => Role::Directeur]);
         Auth::login($directeur);
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
 
         $annee = AnneeScolaire::factory()->create(['active' => true]);
         $trimestre = Trimestre::factory()->create(['annee_scolaire_id' => $annee->id, 'numero' => 1, 'actif' => true]);
@@ -1290,6 +1601,7 @@ class GestionScolariteTest extends TestCase
 
         $parent = User::factory()->create(['role' => Role::Parent]);
         $eleve = Eleve::factory()->create(['tuteur_email' => $parent->email, 'tuteur_telephone' => '97 00 00 00']);
+        $parent->eleves()->attach($eleve->id);
         Inscription::factory()->create([
             'eleve_id' => $eleve->id,
             'classe_id' => $classe->id,
@@ -1304,30 +1616,22 @@ class GestionScolariteTest extends TestCase
         $this->assertSame(25000, $reponse->json('data.frais.0.restant'));
         $this->assertSame(0, $reponse->json('data.frais.0.paye'));
 
-        // Paiement en ligne -> en_attente (bloque un double paiement : restant = 0)
-        $paiement = $this->actingAs($parent)->postJson("/api/v1/espace/enfants/{$eleve->id}/payer", ['frais_id' => $frais->id]);
-        $paiement->assertCreated();
-        $this->assertSame('en_attente', $paiement->json('data.statut'));
-        $reference = $paiement->json('data.reference');
-        $this->assertStringStartsWith('REF-', $reference);
-
-        $reponse = $this->actingAs($parent)->getJson("/api/v1/espace/enfants/{$eleve->id}/frais");
-        $reponse->assertOk();
-        $this->assertSame(0, $reponse->json('data.frais.0.restant'));
-
-        // Tant que c'est en attente, on ne peut pas repayer
-        $this->actingAs($parent)->postJson("/api/v1/espace/enfants/{$eleve->id}/payer", ['frais_id' => $frais->id])
-            ->assertUnprocessable();
-
         // Un autre parent n'a pas accès
         $autre = User::factory()->create(['role' => Role::Parent]);
         $this->actingAs($autre)->getJson("/api/v1/espace/enfants/{$eleve->id}/frais")->assertNotFound();
 
-        // La direction confirme le paiement
+        // La famille ne paie pas depuis son compte : l'école encaisse à la
+        // comptabilité, le reçu est aussitôt visible par le parent.
+        $paiement = $this->actingAs($directeur)->postJson('/api/v1/paiements', [
+            'eleve_id' => $eleve->id,
+            'frais_id' => $frais->id,
+            'montant' => 25000,
+            'date_paiement' => now()->toDateString(),
+            'mode_paiement' => 'especes',
+        ]);
+        $paiement->assertCreated();
         $paiementId = $paiement->json('data.id');
-        $confirmation = $this->actingAs($directeur)->postJson("/api/v1/paiements/{$paiementId}/confirmer");
-        $confirmation->assertOk();
-        $this->assertStringStartsWith('R-', $confirmation->json('recu_numero'));
+        $this->assertSame('paye', $paiement->json('data.statut'));
 
         // Le parent voit le frais payé
         $reponse = $this->actingAs($parent)->getJson("/api/v1/espace/enfants/{$eleve->id}/frais");
@@ -1358,7 +1662,8 @@ class GestionScolariteTest extends TestCase
         ]);
         $frais = Frais::factory()->create(['annee_scolaire_id' => $annee->id, 'trimestre_id' => $trimestre->id]);
 
-        // Paiement en ligne en attente -> le frais reste dû (seul le statut "paye" est compté)
+        // Une écriture au statut « en_attente » (données d'avant le retrait du
+        // paiement en ligne) ne doit pas compter comme payée
         $paiementEnAttente = Paiement::query()->create([
             'eleve_id' => $eleve->id,
             'frais_id' => $frais->id,
@@ -1375,8 +1680,8 @@ class GestionScolariteTest extends TestCase
         $this->assertNotEmpty($impaye);
         $this->assertSame($frais->montant, $impaye['restant']);
 
-        // Une fois confirmé par la direction, plus rien n'est dû
-        $this->actingAs($directeur)->postJson("/api/v1/paiements/{$paiementEnAttente->id}/confirmer")->assertOk();
+        // Une fois réglé à la comptabilité, plus rien n'est dû
+        $paiementEnAttente->update(['statut' => 'paye']);
         $reponse = $this->actingAs($directeur)->getJson('/api/v1/paiements/impayes');
         $reponse->assertOk();
         $impaye = collect($reponse->json('data'))->firstWhere('matricule', $eleve->matricule);
@@ -1393,6 +1698,7 @@ class GestionScolariteTest extends TestCase
         $classe = Classe::factory()->create();
         $parent = User::factory()->create(['role' => Role::Parent]);
         $eleve = Eleve::factory()->create(['tuteur_email' => $parent->email]);
+        $parent->eleves()->attach($eleve->id);
         $inscription = Inscription::factory()->create([
             'eleve_id' => $eleve->id,
             'classe_id' => $classe->id,
@@ -1424,6 +1730,7 @@ class GestionScolariteTest extends TestCase
         $classe = Classe::factory()->create();
         $parent = User::factory()->create(['role' => Role::Parent]);
         $eleve = Eleve::factory()->create(['tuteur_email' => $parent->email]);
+        $parent->eleves()->attach($eleve->id);
         Inscription::factory()->create([
             'eleve_id' => $eleve->id,
             'classe_id' => $classe->id,
@@ -1445,7 +1752,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_direction_liste_les_enseignants(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $prof = User::factory()->create(['role' => Role::Enseignant, 'email' => 'prof1@example.com']);
         Enseignant::factory()->create([
             'etablissement_id' => $etablissement->id,
@@ -1466,8 +1773,8 @@ class GestionScolariteTest extends TestCase
 
     public function test_affecter_un_enseignant_a_une_matiere_d_une_classe(): void
     {
-        $etablissement = Etablissement::factory()->create();
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['nom' => '6ème A']);
+        $etablissement = EtablissementFactory::etablissementDuScenario();
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '6ème A']);
         $matiere = Matiere::factory()->create(['code' => 'MATHS', 'nom' => 'Mathématiques']);
         $cm = ClasseMatiere::factory()->create([
             'classe_id' => $classe->id,
@@ -1506,7 +1813,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_detacher_un_enseignant_d_une_matiere(): void
     {
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['nom' => '3ème A']);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '3ème A']);
         $matiere = Matiere::factory()->create();
         $enseignant = Enseignant::factory()->create(['etablissement_id' => $classe->etablissement_id]);
         $cm = ClasseMatiere::factory()->create([
@@ -1528,7 +1835,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_affecter_un_professeur_principal(): void
     {
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['nom' => '5ème A']);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '5ème A']);
         $enseignant = Enseignant::factory()->create([
             'etablissement_id' => $classe->etablissement_id,
             'nom' => 'GBAGUIDI',
@@ -1556,9 +1863,9 @@ class GestionScolariteTest extends TestCase
         $this->assertDatabaseHas('classes', ['id' => $classe->id, 'professeur_principal_id' => null]);
     }
 
-    public function test_le_professeur_principal_sans_matiere_recoit_automatiquement_une_matiere_libre(): void
+    public function test_le_professeur_principal_sans_matiere_est_refuse_et_aucune_matiere_libre_non_attribuee(): void
     {
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['nom' => '4ème A']);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '4ème A']);
         $matiere = Matiere::factory()->create();
         $enseignant = Enseignant::factory()->create([
             'etablissement_id' => $classe->etablissement_id,
@@ -1569,20 +1876,24 @@ class GestionScolariteTest extends TestCase
 
         $this->actingAs($this->admin)
             ->postJson("/api/v1/classes/{$classe->id}/professeur-principal", ['enseignant_id' => $enseignant->id])
-            ->assertOk()
-            ->assertJsonPath('data.professeur_principal_nom', 'DOSSOU '.$enseignant->prenoms);
+            ->assertUnprocessable()
+            ->assertJsonPath(
+                'errors.enseignant_id.0',
+                'Cet enseignant n\'enseigne pas dans cette classe : il ne peut pas en être le professeur principal.',
+            );
 
-        $this->assertDatabaseHas('classes', ['id' => $classe->id, 'professeur_principal_id' => $enseignant->id]);
+        // Refus sans effet de bord : ni désignation, ni matière récupérée automatiquement.
+        $this->assertDatabaseHas('classes', ['id' => $classe->id, 'professeur_principal_id' => null]);
         $this->assertDatabaseHas('classe_matieres', [
             'classe_id' => $classe->id,
             'matiere_id' => $matiere->id,
-            'enseignant_id' => $enseignant->id,
+            'enseignant_id' => null,
         ]);
     }
 
     public function test_le_professeur_principal_sans_matiere_libre_est_refuse(): void
     {
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['nom' => '4ème A']);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '4ème A']);
         $enseignant = Enseignant::factory()->create([
             'etablissement_id' => $classe->etablissement_id,
             'nom' => 'DOSSOU',
@@ -1607,7 +1918,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_direction_cree_un_enseignant_avec_compte_prenom_nom(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $matiere = Matiere::factory()->create();
 
         $reponse = $this->actingAs($this->admin)
@@ -1636,7 +1947,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_direction_modifie_les_coordonnees_d_un_enseignant(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $prof = User::factory()->create(['role' => Role::Enseignant, 'email' => 'koffi.agossa@gmail.com']);
         $enseignant = Enseignant::factory()->create([
             'etablissement_id' => $etablissement->id,
@@ -1661,7 +1972,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_lot_avec_un_meme_prof_sur_deux_matieres_est_refuse(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $classe = Classe::factory()->for($etablissement)->create(['nom' => '3ème A']);
         $matiereA = Matiere::factory()->create();
         $matiereB = Matiere::factory()->create();
@@ -1686,9 +1997,9 @@ class GestionScolariteTest extends TestCase
         $this->assertDatabaseMissing('classe_matieres', ['classe_id' => $classe->id, 'enseignant_id' => $enseignant->id]);
     }
 
-    public function test_choisir_un_pp_qui_n_enseigne_pas_affecte_la_premiere_matiere_libre(): void
+    public function test_choisir_un_pp_qui_n_enseigne_pas_dans_le_lot_est_refuse(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $classe = Classe::factory()->for($etablissement)->create(['nom' => '3ème A']);
         $matiereLibre = Matiere::factory()->create();
         $matierePrise = Matiere::factory()->create();
@@ -1716,16 +2027,59 @@ class GestionScolariteTest extends TestCase
                     ['matiere_id' => $matierePrise->id, 'enseignant_id' => $autre->id],
                 ],
             ])
+            ->assertUnprocessable()
+            ->assertJsonPath(
+                'errors.professeur_principal_id.0',
+                'Cet enseignant n\'enseigne pas dans cette classe : il ne peut pas en être le professeur principal.',
+            );
+
+        // Aucune écriture partielle : la matière libre reste vacante et aucun PP n'est désigné.
+        $this->assertDatabaseHas('classes', ['id' => $classe->id, 'professeur_principal_id' => null]);
+        $this->assertDatabaseHas('classe_matieres', ['classe_id' => $classe->id, 'matiere_id' => $matiereLibre->id, 'enseignant_id' => null]);
+    }
+
+    public function test_un_pp_inclus_dans_le_lot_du_meme_envoi_est_accepte(): void
+    {
+        $etablissement = EtablissementFactory::etablissementDuScenario();
+        $classe = Classe::factory()->for($etablissement)->create(['nom' => '3ème B']);
+        $matierePp = Matiere::factory()->create();
+        $matiereAutre = Matiere::factory()->create();
+        $pp = Enseignant::factory()->create([
+            'etablissement_id' => $etablissement->id,
+            'nom' => 'MENSAH',
+            'matiere_id' => $matierePp->id,
+        ]);
+        $autre = Enseignant::factory()->create([
+            'etablissement_id' => $etablissement->id,
+            'nom' => 'AGOSSA',
+            'matiere_id' => $matiereAutre->id,
+        ]);
+        ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matierePp->id]);
+        ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiereAutre->id]);
+
+        // Le PP et son affectation arrivent ensemble : la règle est respectée.
+        $this->actingAs($this->admin)
+            ->postJson("/api/v1/classes/{$classe->id}/affectations-enseignants", [
+                'professeur_principal_id' => $pp->id,
+                'affectations' => [
+                    ['matiere_id' => $matierePp->id, 'enseignant_id' => $pp->id],
+                    ['matiere_id' => $matiereAutre->id, 'enseignant_id' => $autre->id],
+                ],
+            ])
             ->assertOk()
             ->assertJsonPath('data.professeur_principal_id', $pp->id);
 
         $this->assertDatabaseHas('classes', ['id' => $classe->id, 'professeur_principal_id' => $pp->id]);
-        $this->assertDatabaseHas('classe_matieres', ['classe_id' => $classe->id, 'matiere_id' => $matiereLibre->id, 'enseignant_id' => $pp->id]);
+        $this->assertDatabaseHas('classe_matieres', [
+            'classe_id' => $classe->id,
+            'matiere_id' => $matierePp->id,
+            'enseignant_id' => $pp->id,
+        ]);
     }
 
     public function test_le_prof_est_notifie_de_son_affectation(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $prof = User::factory()->create(['role' => Role::Enseignant, 'email' => 'fidele.tchibozo@gmail.com']);
         $classe = Classe::factory()->for($etablissement)->create(['nom' => '2nde A']);
         $matiere = Matiere::factory()->create(['nom' => 'Mathématiques']);
@@ -1754,7 +2108,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_un_enseignant_ne_peut_s_etre_affecte_qu_a_sa_matiere_standard(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $classe = Classe::factory()->for($etablissement)->create(['nom' => 'Terminale A']);
         $maths = Matiere::factory()->create(['code' => 'MATHS', 'nom' => 'Mathématiques']);
         $svt = Matiere::factory()->create(['code' => 'SVT', 'nom' => 'SVT']);
@@ -1786,7 +2140,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_le_lot_refuse_toute_affectation_hors_matiere_standard(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $classe = Classe::factory()->for($etablissement)->create(['nom' => 'Terminale A']);
         $maths = Matiere::factory()->create(['code' => 'MATHS', 'nom' => 'Mathématiques']);
         $svt = Matiere::factory()->create(['code' => 'SVT', 'nom' => 'SVT']);
@@ -1817,7 +2171,7 @@ class GestionScolariteTest extends TestCase
 
     public function test_la_creation_d_un_enseignant_impose_une_matiere_standard(): void
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
 
         $this->actingAs($this->admin)
             ->postJson('/api/v1/enseignants', [
@@ -1841,7 +2195,7 @@ class GestionScolariteTest extends TestCase
 
     private function profEtEnseignant(string $email = 'prof-scope@example.com'): array
     {
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $prof = User::factory()->create(['role' => Role::Enseignant, 'email' => $email]);
         $enseignant = Enseignant::factory()->create([
             'etablissement_id' => $etablissement->id,
@@ -1878,8 +2232,8 @@ class GestionScolariteTest extends TestCase
         [$prof, $enseignant, $etablissement] = $this->profEtEnseignant();
 
         $annee = AnneeScolaire::factory()->create();
-        $classeA = Classe::factory()->for(Niveau::factory())->for(Etablissement::factory())->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
-        $classeB = Classe::factory()->for(Niveau::factory())->for(Etablissement::factory())->create(['nom' => '6ème B', 'annee_scolaire_id' => $annee->id]);
+        $classeA = Classe::factory()->for(Niveau::factory())->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
+        $classeB = Classe::factory()->for(Niveau::factory())->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '6ème B', 'annee_scolaire_id' => $annee->id]);
         $autreProf = Enseignant::factory()->create(['etablissement_id' => $etablissement->id]);
 
         // Le prof enseigne en 6ème A uniquement
@@ -1920,7 +2274,7 @@ class GestionScolariteTest extends TestCase
     {
         [$prof, $enseignant, $etablissement] = $this->profEtEnseignant();
 
-        $classe = Classe::factory()->for(Niveau::factory())->for(Etablissement::factory())->create(['nom' => '5ème A']);
+        $classe = Classe::factory()->for(Niveau::factory())->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '5ème A']);
         $classe->update(['professeur_principal_id' => $enseignant->id]);
 
         $eleve = Eleve::factory()->create();
@@ -1934,7 +2288,7 @@ class GestionScolariteTest extends TestCase
     public function test_saisir_evaluation_pour_une_autre_matiere_interdit(): void
     {
         [$prof, $enseignant, $etablissement] = $this->profEtEnseignant();
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
         $trimestre = Trimestre::factory()->create(['annee_scolaire_id' => $classe->annee_scolaire_id, 'numero' => 1]);
 
         $autreProf = Enseignant::factory()->create(['etablissement_id' => $etablissement->id]);
@@ -1977,7 +2331,7 @@ class GestionScolariteTest extends TestCase
     public function test_lire_evaluations_et_notes_d_une_classe_matiere(): void
     {
         [$prof, $enseignant, $etablissement] = $this->profEtEnseignant();
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
         $cm = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'enseignant_id' => $enseignant->id]);
         $trimestre = Trimestre::factory()->create(['annee_scolaire_id' => $classe->annee_scolaire_id, 'numero' => 1]);
         $eleve = Eleve::factory()->create();
@@ -2017,9 +2371,9 @@ class GestionScolariteTest extends TestCase
     public function test_direction_peut_lire_evaluations_et_notes_de_n_importe_quelle_matiere(): void
     {
         $directeur = User::factory()->create(['role' => Role::Directeur]);
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $enseignant = Enseignant::factory()->create(['etablissement_id' => $etablissement->id]);
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
         $cm = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'enseignant_id' => $enseignant->id]);
         $trimestre = Trimestre::factory()->create(['annee_scolaire_id' => $classe->annee_scolaire_id, 'numero' => 1]);
         $eleve = Eleve::factory()->create();
@@ -2041,7 +2395,7 @@ class GestionScolariteTest extends TestCase
     public function test_prof_peut_saisir_notes_pour_sa_classe(): void
     {
         [$prof, $enseignant] = $this->profEtEnseignant();
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['annee_scolaire_id' => AnneeScolaire::factory()->create()->id]);
         $cm = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'enseignant_id' => $enseignant->id]);
         $trimestre = Trimestre::factory()->create(['annee_scolaire_id' => $classe->annee_scolaire_id, 'numero' => 1]);
         $eleve = Eleve::factory()->create();
@@ -2058,7 +2412,7 @@ class GestionScolariteTest extends TestCase
     public function test_prof_accede_pas_a_scolarite_communication_deliberation(): void
     {
         [$prof, , $etablissement] = $this->profEtEnseignant();
-        $classe = Classe::factory()->for(Etablissement::factory())->create(['nom' => '6ème C']);
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '6ème C']);
 
         $request = fn (string $methode, string $uri) => $this->actingAs($prof)->json($methode, $uri);
 
@@ -2077,7 +2431,7 @@ class GestionScolariteTest extends TestCase
         $trimestre1 = Trimestre::factory()->create(['annee_scolaire_id' => $annee->id, 'numero' => 1, 'actif' => true]);
         Trimestre::factory()->create(['annee_scolaire_id' => $annee->id, 'numero' => 2]);
 
-        $classe = Classe::factory()->for(Niveau::factory())->for(Etablissement::factory())->create(['nom' => '1ère A', 'annee_scolaire_id' => $annee->id]);
+        $classe = Classe::factory()->for(Niveau::factory())->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '1ère A', 'annee_scolaire_id' => $annee->id]);
         $cm = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'enseignant_id' => $enseignant->id, 'coefficient' => 3]);
 
         $eleve = Eleve::factory()->create();
@@ -2122,8 +2476,8 @@ class GestionScolariteTest extends TestCase
         $annee = AnneeScolaire::factory()->create();
         $trimestre = Trimestre::factory()->create(['annee_scolaire_id' => $annee->id, 'numero' => 1]);
 
-        $classeA = Classe::factory()->for(Etablissement::factory())->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
-        $classeB = Classe::factory()->for(Etablissement::factory())->create(['nom' => '6ème B', 'annee_scolaire_id' => $annee->id]);
+        $classeA = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
+        $classeB = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '6ème B', 'annee_scolaire_id' => $annee->id]);
         ClasseMatiere::factory()->create(['classe_id' => $classeA->id, 'enseignant_id' => $enseignant->id]);
 
         $eleveA = Eleve::factory()->create();
@@ -2141,5 +2495,56 @@ class GestionScolariteTest extends TestCase
         // Classement : pareil
         $this->actingAs($prof)->getJson("/api/v1/classes/{$classeA->id}/classement")->assertOk();
         $this->actingAs($prof)->getJson("/api/v1/classes/{$classeB->id}/classement")->assertForbidden();
+    }
+
+    public function test_annuaire_classe_et_palmares_refuses_aux_roles_hors_annuaire(): void
+    {
+        [$prof, $enseignant, $etablissement] = $this->profEtEnseignant();
+
+        $classe = Classe::factory()->for(EtablissementFactory::etablissementDuScenario())->create(['nom' => '6ème A']);
+        ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'enseignant_id' => $enseignant->id]);
+        $eleve = Eleve::factory()->create();
+        $this->inscrire($eleve, $classe);
+
+        // Un parent est authentifié mais n'a aucun rôle de l'annuaire
+        $parent = User::factory()->create(['role' => Role::Parent]);
+        $parent->eleves()->attach($eleve->id);
+
+        $uris = [
+            '/api/v1/eleves',
+            "/api/v1/eleves/{$eleve->id}",
+            '/api/v1/classes',
+            "/api/v1/classes/{$classe->id}",
+            "/api/v1/classes/{$classe->id}/programme",
+            "/api/v1/classes/{$classe->id}/inscriptions",
+            "/api/v1/classes/{$classe->id}/classement",
+            "/api/v1/classes/{$classe->id}/palmares",
+            '/api/v1/tableau-honneur',
+        ];
+
+        foreach ($uris as $uri) {
+            $this->actingAs($parent)->getJson($uri)->assertForbidden();
+        }
+
+        // Ses routes dédiées /espace/* restent ouvertes
+        $this->actingAs($parent)->getJson('/api/v1/espace/enfants')->assertOk();
+
+        // L'enseignant fait partie des rôles autorisés sur l'annuaire
+        $this->actingAs($prof)->getJson('/api/v1/eleves')->assertOk();
+        $this->actingAs($prof)->getJson('/api/v1/classes')->assertOk();
+        $this->actingAs($prof)->getJson("/api/v1/classes/{$classe->id}/inscriptions")->assertOk();
+    }
+
+    public function test_orchestrateur_reserve_a_la_direction(): void
+    {
+        [$prof] = $this->profEtEnseignant();
+        $censeur = User::factory()->create(['role' => Role::Censeur]);
+
+        // L'enseignant accède à ses classes mais pas à la configuration de pilotage
+        $this->actingAs($prof)->getJson('/api/v1/classes')->assertOk();
+        $this->actingAs($prof)->getJson('/api/v1/orchestrateur')->assertForbidden();
+
+        $this->actingAs($censeur)->getJson('/api/v1/orchestrateur')->assertOk();
+        $this->actingAs($this->admin)->getJson('/api/v1/orchestrateur')->assertOk();
     }
 }

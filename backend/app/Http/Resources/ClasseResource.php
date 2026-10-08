@@ -26,6 +26,7 @@ final class ClasseResource extends JsonResource
             'effectif' => $this->effectif ?? 0,
             'effectif_max' => $this->effectif_max,
             'annee_scolaire_id' => $this->annee_scolaire_id,
+            'edt_publie_le' => $this->edt_publie_le?->toIso8601String(),
             'professeur_principal' => $this->whenLoaded('professeurPrincipal', fn (): ?array => $this->professeurPrincipal === null ? null : [
                 'id' => $this->professeurPrincipal->id,
                 'nom_complet' => trim("{$this->professeurPrincipal->nom} {$this->professeurPrincipal->prenoms}"),

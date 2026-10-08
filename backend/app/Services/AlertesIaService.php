@@ -194,7 +194,7 @@ final class AlertesIaService
             Mail::to($eleve->tuteur_email, $eleve->tuteur_nom)
                 ->send(new MessageMail('Alerte automatique ColLyc', $contenu, $eleve));
         } else {
-            $statut = $this->sms->envoyer($destinataire, $contenu) ? 'envoye' : 'erreur';
+            $statut = $this->sms->envoyer($destinataire, $contenu, $eleve->etablissement_id) ? 'envoye' : 'erreur';
         }
 
         $message = Message::query()->create([

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Mail\MessageMail;
 use App\Models\Eleve;
 use App\Models\Message;
+use App\Rules\ExisteDansLePerimetre;
 use App\Services\NotificationService;
 use App\Services\SmsService;
 use Illuminate\Http\JsonResponse;
@@ -47,7 +48,7 @@ final class MessageController extends Controller
             'sujet' => ['required_if:canal,email', 'nullable', 'string', 'max:255'],
             'contenu' => ['required', 'string', 'max:5000'],
             'eleve_ids' => ['required', 'array', 'min:1', 'max:200'],
-            'eleve_ids.*' => ['required', 'integer', 'exists:eleves,id'],
+            'eleve_ids.*' => ['required', 'integer', new ExisteDansLePerimetre(Eleve::class)],
         ]);
 
         $eleves = Eleve::query()->whereIn('id', $donnees['eleve_ids'])->get();
@@ -88,7 +89,7 @@ final class MessageController extends Controller
                     continue;
                 }
                 $avecTelephone++;
-                if ($this->sms->envoyer($eleve->tuteur_telephone, $donnees['contenu'])) {
+                if ($this->sms->envoyer($eleve->tuteur_telephone, $donnees['contenu'], $eleve->etablissement_id)) {
                     $envoyes++;
                 }
             }

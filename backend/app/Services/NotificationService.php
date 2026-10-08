@@ -7,6 +7,7 @@ use App\Models\Eleve;
 use App\Models\Enseignant;
 use App\Models\User;
 use App\Notifications\CollycNotification;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -45,6 +46,7 @@ final class NotificationService
     /**
      * Notifie les comptes parents/tuteurs rattachés aux élèves fournis
      * (liaison manuelle, email de tuteur ou téléphone de tuteur).
+     * Si aucune cible ne peut être résolue, aucun parent n'est notifié.
      *
      * @param  Collection<int, Eleve>  $eleves
      * @param  array<string, string|int>  $details
@@ -84,30 +86,40 @@ final class NotificationService
             ->unique()
             ->values();
 
+        // Aucune cible résolue (aucune liaison, aucun email, aucun téléphone) :
+        // notifier personne. Sans ce early return, le where imbriqué vide serait
+        // ignoré par Eloquent et la requête toucherait TOUS les comptes parents.
+        if ($liaisonsManuelles->isEmpty() && $emails->isEmpty() && $telephones->isEmpty()) {
+            return;
+        }
+
         $parents = User::query()
             ->where('role', Role::Parent->value)
-            ->where(function ($q) use ($liaisonsManuelles, $emails): void {
+            ->where(function (Builder $q) use ($liaisonsManuelles, $emails, $telephones): void {
+                $premiereCondition = true;
+
                 if ($liaisonsManuelles->isNotEmpty()) {
                     $q->whereIn('id', $liaisonsManuelles);
+                    $premiereCondition = false;
                 }
 
                 if ($emails->isNotEmpty()) {
-                    if ($liaisonsManuelles->isEmpty()) {
-                        $q->whereIn('email', $emails);
-                    } else {
-                        $q->orWhereIn('email', $emails);
-                    }
+                    $premiereCondition
+                        ? $q->whereIn('email', $emails)
+                        : $q->orWhereIn('email', $emails);
+                    $premiereCondition = false;
+                }
+
+                if ($telephones->isNotEmpty()) {
+                    $premiereCondition
+                        ? $q->whereIn('telephone', $telephones)
+                        : $q->orWhereIn('telephone', $telephones);
                 }
             })
             ->get();
 
-        if ($telephones->isNotEmpty()) {
-            $parents = $parents->merge(
-                User::query()
-                    ->where('role', Role::Parent->value)
-                    ->whereIn('telephone', $telephones)
-                    ->get(),
-            )->unique('id');
+        if ($parents->isEmpty()) {
+            return;
         }
 
         foreach ($parents as $parent) {
@@ -115,6 +127,71 @@ final class NotificationService
                 $parent->notify(new CollycNotification($titre, $message, $icone, $type, $details));
             } catch (\Throwable $e) {
                 Log::warning("Notification non livrée à {$parent->email} : {$e->getMessage()}");
+            }
+        }
+    }
+
+    /**
+     * Notifie l'administration ColLyc (comptes SuperAdmin) : cloche et e-mail.
+     *
+     * Séparé de `notifierDirection()`, qui prévient aussi les directions de
+     * toutes les écoles. Un dossier proprement commercial — une demande de
+     * réabonnement à contrôler — ne concerne que la plateforme ; l'annoncer à
+     * chaque directeur du pays exposerait une information qui n'est pas à lui.
+     *
+     * @param  array<string, string|int>  $details
+     */
+    public function notifierPlateforme(
+        string $titre,
+        string $message,
+        string $icone = 'bell',
+        string $type = 'info',
+        array $details = [],
+    ): void {
+        $utilisateurs = User::query()
+            ->sansPerimetreEtablissement()
+            ->where('role', Role::SuperAdmin->value)
+            ->get();
+
+        foreach ($utilisateurs as $utilisateur) {
+            try {
+                $utilisateur->notify(new CollycNotification($titre, $message, $icone, $type, $details));
+            } catch (\Throwable $e) {
+                Log::warning("Notification non livrée à {$utilisateur->email} : {$e->getMessage()}");
+            }
+        }
+    }
+
+    /**
+     * Notifie la direction d'une école précise (directeur, censeur), cloche et
+     * e-mail. `notifierDirection()` prévient toutes les écoles : pour un
+     * dossier qui ne concerne qu'un client — abonnement refusé, paiement
+     * validé — il faut cibler, sinon chaque école reçoit les nouvelles des
+     * autres. Le périmètre est levé pour la requête : cette méthode part d'une
+     * école précise, et le compte qui déclenche l'envoi (souvent une direction)
+     * ne doit pas décider qui, dans une autre école, a le droit d'être prévenu.
+     *
+     * @param  array<string, string|int>  $details
+     */
+    public function notifierDirectionDeLEtablissement(
+        int $etablissementId,
+        string $titre,
+        string $message,
+        string $icone = 'bell',
+        string $type = 'info',
+        array $details = [],
+    ): void {
+        $utilisateurs = User::query()
+            ->sansPerimetreEtablissement()
+            ->where('etablissement_id', $etablissementId)
+            ->whereIn('role', [Role::Directeur->value, Role::Censeur->value])
+            ->get();
+
+        foreach ($utilisateurs as $utilisateur) {
+            try {
+                $utilisateur->notify(new CollycNotification($titre, $message, $icone, $type, $details));
+            } catch (\Throwable $e) {
+                Log::warning("Notification non livrée à {$utilisateur->email} : {$e->getMessage()}");
             }
         }
     }

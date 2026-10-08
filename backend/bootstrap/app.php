@@ -1,6 +1,10 @@
 <?php
 
 use App\Http\Middleware\EnsureUserHasRole;
+use App\Http\Middleware\ExigerAbonnementActif;
+use App\Http\Middleware\ExigerChangementMotDePasse;
+use App\Http\Middleware\PlafondDeScolarite;
+use App\Http\Middleware\RefuserDonneesScolairesAuPlateforme;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -16,6 +20,10 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'role' => EnsureUserHasRole::class,
+            'mot-de-passe-change' => ExigerChangementMotDePasse::class,
+            'donnees-scolaires' => RefuserDonneesScolairesAuPlateforme::class,
+            'abonnement' => ExigerAbonnementActif::class,
+            'plafond-scolarite' => PlafondDeScolarite::class,
         ]);
         $middleware->redirectGuestsTo(fn (Request $request) => null);
     })

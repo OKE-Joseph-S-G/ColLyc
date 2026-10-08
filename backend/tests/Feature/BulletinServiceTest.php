@@ -9,7 +9,6 @@ use App\Models\Classe;
 use App\Models\ClasseMatiere;
 use App\Models\Conduite;
 use App\Models\Eleve;
-use App\Models\Etablissement;
 use App\Models\Evaluation;
 use App\Models\Inscription;
 use App\Models\Matiere;
@@ -17,6 +16,7 @@ use App\Models\Niveau;
 use App\Models\Note;
 use App\Models\Trimestre;
 use App\Services\BulletinService;
+use Database\Factories\EtablissementFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -41,7 +41,7 @@ class BulletinServiceTest extends TestCase
 
         $this->service = app(BulletinService::class);
 
-        $etablissement = Etablissement::factory()->create();
+        $etablissement = EtablissementFactory::etablissementDuScenario();
         $niveau = Niveau::factory()->create(['code' => '3eme', 'nom' => '3ème']);
         $annee = AnneeScolaire::factory()->create();
 
@@ -103,11 +103,11 @@ class BulletinServiceTest extends TestCase
         $this->assertSame(Mention::AssezBien, $bulletinA->mention);
         $this->assertSame(Decision::Admis, $bulletinA->decision);
 
-        // --- Élève B troisième (MG 8.78 → jury, pas de mention) ---
+        // --- Élève B troisième (MG 8.78 → redoublant, pas de mention) ---
         $this->assertSame(8.78, (float) $bulletinB->moyenne_generale);
         $this->assertSame(3, $bulletinB->rang);
         $this->assertNull($bulletinB->mention);
-        $this->assertSame(Decision::Jury, $bulletinB->decision);
+        $this->assertSame(Decision::Redoublant, $bulletinB->decision);
 
         // --- Lignes de bulletin : seules les matières évaluées apparaissent ---
         // A : MATHS + FRANCAIS + SVT + CONDUITE (EPS non évaluée → absente)

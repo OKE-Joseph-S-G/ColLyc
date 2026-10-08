@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\Sexe;
+use App\Models\Concerns\AppartientAUnEtablissement;
 use Database\Factories\EnseignantFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -14,7 +15,7 @@ use Illuminate\Support\Str;
 class Enseignant extends Model
 {
     /** @use HasFactory<EnseignantFactory> */
-    use HasFactory, SoftDeletes;
+    use AppartientAUnEtablissement, HasFactory, SoftDeletes;
 
     protected $fillable = [
         'matricule',
@@ -58,6 +59,12 @@ class Enseignant extends Model
     public function classesPrincipales(): HasMany
     {
         return $this->hasMany(Classe::class, 'professeur_principal_id');
+    }
+
+    /** @return HasMany<EmploiDuTemps, $this> */
+    public function emploiDuTemps(): HasMany
+    {
+        return $this->hasMany(EmploiDuTemps::class);
     }
 
     protected function casts(): array

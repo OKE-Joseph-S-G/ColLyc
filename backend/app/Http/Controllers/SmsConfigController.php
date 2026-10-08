@@ -5,18 +5,30 @@ namespace App\Http\Controllers;
 use App\Enums\Role;
 use App\Models\ConfigSms;
 use App\Models\SmsRechargement;
+use App\Services\AuditService;
 use App\Services\NotificationService;
-use App\Services\PaiementSmsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
+/**
+ * Crédits SMS d'une école : le directeur déclare un versement, la plateforme
+ * attribue les SMS.
+ *
+ * Il n'y a plus d'achat en ligne : ni passerelle, ni webhook, ni confirmation
+ * par l'école elle-même. Le prix du SMS et le solde sont fixés par ColLyc —
+ * un directeur qui choisirait son tarif recevrait le SMS le moins cher du
+ * marché, et un directeur qui créditerait son solde n'aurait rien à payer.
+ */
 final class SmsConfigController extends Controller
 {
+    /** Champs que seule la plateforme peut écrire, même envoyés par erreur. */
+    private const ChampsReserves = ['solde_sms', 'prix_unitaire_fcfa', 'commission_pourcentage'];
+
     public function __construct(
-        private readonly PaiementSmsService $paiement,
         private readonly NotificationService $notifications,
+        private readonly AuditService $audit,
     ) {}
 
     public function configuration(Request $request): JsonResponse
@@ -24,18 +36,17 @@ final class SmsConfigController extends Controller
         $config = ConfigSms::configuration();
 
         $donnees = $config->only([
-            'id', 'driver', 'sender', 'onoff_token', 'routesms_token', 'smspartner_api_key',
-            'prix_unitaire_fcfa', 'commission_pourcentage', 'solde_sms', 'passeur', 'passeur_public', 'passeur_secret',
+            'id', 'driver', 'sender', 'onoff_token', 'routesms_token',
+            'smspartner_api_key', 'prix_unitaire_fcfa', 'solde_sms',
         ]);
 
-        // Tous les utilisateurs connectés peuvent voir le prix et le solde pour recharger,
-        // mais les jetons fournisseurs, la clé secrète de passerelle et la marge restent réservés à la direction.
+        // Tous les connectés voient le prix et le solde (le directeur doit
+        // annoncer ce qu'il coûte), mais les jetons fournisseurs restent à la
+        // direction.
         if (! $this->estDirection($request)) {
             $donnees['onoff_token'] = '';
             $donnees['routesms_token'] = '';
             $donnees['smspartner_api_key'] = '';
-            $donnees['passeur_secret'] = '';
-            $donnees['commission_pourcentage'] = '';
         }
 
         return response()->json(['data' => $donnees]);
@@ -43,18 +54,20 @@ final class SmsConfigController extends Controller
 
     public function mettreAJourConfiguration(Request $request): JsonResponse
     {
+        $reserves = array_intersect(array_keys($request->all()), self::ChampsReserves);
+        if ($reserves !== []) {
+            return response()->json([
+                'message' => 'Le tarif et le solde SMS sont fixés par la plateforme ColLyc.',
+                'code' => 'champ_reserve_plateforme',
+            ], 422);
+        }
+
         $donnees = $request->validate([
             'driver' => ['required', Rule::in(['log', 'onoff', 'routesms', 'smspartner'])],
             'sender' => ['required', 'string', 'max:30'],
             'onoff_token' => ['nullable', 'string'],
             'routesms_token' => ['nullable', 'string'],
             'smspartner_api_key' => ['nullable', 'string'],
-            'prix_unitaire_fcfa' => ['required', 'integer', 'min:0'],
-            'commission_pourcentage' => ['sometimes', 'integer', 'min:0', 'max:90'],
-            'solde_sms' => ['sometimes', 'integer', 'min:0'],
-            'passeur' => ['required', Rule::in(['simulation', 'cinetpay', 'fedapay'])],
-            'passeur_public' => ['nullable', 'string'],
-            'passeur_secret' => ['nullable', 'string'],
         ]);
 
         $config = ConfigSms::configuration();
@@ -63,41 +76,51 @@ final class SmsConfigController extends Controller
         return response()->json(['data' => $config->refresh()]);
     }
 
+    /**
+     * Déclaration d'un versement. Aucune somme ne circule ici : le directeur
+     * verse sur l'un des comptes ColLyc, puis signale l'opération pour que la
+     * plateforme vérifie et crédite.
+     */
     public function creerRechargement(Request $request): JsonResponse
     {
         $config = ConfigSms::configuration();
 
         if ($config->prix_unitaire_fcfa <= 0) {
-            return response()->json(['message' => 'Définissez d\'abord le prix unitaire SMS (en FCFA) dans la configuration.'], 422);
+            return response()->json([
+                'message' => "ColLyc n'a pas encore fixé le tarif du SMS pour votre école. Contactez votre équipe ColLyc pour activer les crédits.",
+                'code' => 'tarif_absent',
+            ], 422);
         }
 
         $donnees = $request->validate([
             'montant_fcfa' => ['required', 'integer', 'min:100'],
+            'reference_versement' => ['nullable', 'string', 'max:60'],
         ]);
-
-        // Marge de la direction : déduite du montant client avant conversion en SMS
-        // (10% par défaut, configurable en base — invisible pour le client).
-        $net = $donnees['montant_fcfa']
-            - (int) round($donnees['montant_fcfa'] * $config->commission_pourcentage / 100);
 
         $rechargement = SmsRechargement::query()->create([
             'user_id' => $request->user()->id,
             'reference' => 'SMS-'.strtoupper(Str::random(10)),
             'montant_fcfa' => $donnees['montant_fcfa'],
             'prix_unitaire_fcfa' => $config->prix_unitaire_fcfa,
-            'quantite_sms' => intdiv($net, $config->prix_unitaire_fcfa),
-            'passeur' => $config->passeur,
+            'quantite_sms' => intdiv($donnees['montant_fcfa'], $config->prix_unitaire_fcfa),
+            'reference_versement' => $donnees['reference_versement'] ?? null,
             'statut' => 'en_attente',
         ]);
 
-        $payUrl = $this->paiement->creerPayUrl($rechargement, $config);
-        if ($payUrl !== null) {
-            $rechargement->update(['pay_url' => $payUrl]);
-        }
+        $this->audit->demandeCredits($request->user(), "Réf. {$rechargement->reference} · {$rechargement->quantite_sms} SMS · {$rechargement->montant_fcfa} FCFA");
+
+        $this->notifications->notifierPlateforme(
+            'Demande de crédit SMS',
+            "Une école demande {$rechargement->quantite_sms} SMS pour {$rechargement->montant_fcfa} FCFA (réf. {$rechargement->reference}"
+            .($rechargement->reference_versement !== null ? ", versement {$rechargement->reference_versement}" : '').'). '
+            .'Vérifiez le versement puis attribuez les crédits depuis la console ColLyc.',
+            'bell',
+            'info',
+            ['reference' => $rechargement->reference],
+        );
 
         return response()->json([
             'data' => $rechargement->load('demandeur:id,name,email'),
-            'pay_url' => $payUrl,
         ], 201);
     }
 
@@ -110,6 +133,7 @@ final class SmsConfigController extends Controller
         ], true);
     }
 
+    /** Historique des demandes de l'école (périmètre appliqué par le scope). */
     public function listeRechargements(Request $request): JsonResponse
     {
         $estDirection = $this->estDirection($request);
@@ -123,102 +147,19 @@ final class SmsConfigController extends Controller
         $rechargements = $query->latest()->limit(100)->get()->map(fn (SmsRechargement $r): array => [
             'id' => $r->id,
             'reference' => $r->reference,
+            'reference_versement' => $r->reference_versement,
             'demandeur' => $r->demandeur?->name,
             'email' => $r->demandeur?->email,
             'montant_fcfa' => $r->montant_fcfa,
             'prix_unitaire_fcfa' => $r->prix_unitaire_fcfa,
             'quantite_sms' => $r->quantite_sms,
-            'passeur' => $r->passeur,
             'statut' => $r->statut,
-            'pay_url' => $r->pay_url,
+            'motif' => $r->motif,
             'crea_le' => $r->created_at?->diffForHumans(),
-            'payee_le' => $r->payee_le?->toDateTimeString(),
+            'crea_le_date' => $r->created_at?->toDateTimeString(),
             'traitee_le' => $r->traitee_le?->toDateTimeString(),
         ]);
 
         return response()->json(['data' => $rechargements]);
-    }
-
-    /** Webhook des passerelles (FedaPay / CinetPay) — sans authentification. */
-    public function notifierPaiement(Request $request): JsonResponse
-    {
-        $reference = $request->input('reference')
-            ?? $request->input('cpm_trans_id')
-            ?? $request->input('transaction.reference')
-            ?? $request->input('data.reference');
-
-        $rechargement = SmsRechargement::query()->where('reference', $reference)->first();
-        if ($rechargement === null) {
-            return response()->json(['rejected' => 'reference inconnue'], 404);
-        }
-
-        $statut = mb_strtoupper((string) ($request->input('status') ?? $request->input('payment_status') ?? $request->input('event') ?? $request->input('name') ?? ''));
-        $accepte = str_contains($statut, 'APPROVED')
-            || str_contains($statut, 'ACCEPTED')
-            || str_contains($statut, 'COMPLETE')
-            || str_contains($statut, 'PAID');
-
-        if (! $accepte) {
-            return response()->json(['rejected' => 'paiement non accepté']);
-        }
-
-        $this->marquerPaye($rechargement, (string) ($request->input('transaction_id') ?? $request->input('trans_id') ?? $request->input('id') ?? $rechargement->reference));
-
-        return response()->json(['received' => true]);
-    }
-
-    /** Confirmation manuelle du paiement (mode simulation ou rattrapage). */
-    public function confirmerPaiement(SmsRechargement $rechargement): JsonResponse
-    {
-        if ($rechargement->statut !== 'en_attente') {
-            return response()->json(['message' => 'Ce rechargement est déjà confirmé ou traité.'], 422);
-        }
-
-        $this->marquerPaye($rechargement, $rechargement->reference);
-
-        return response()->json(['data' => $rechargement->refresh()]);
-    }
-
-    /** Après la recharge manuelle sur SMSPartner : crédite le solde de l'application. */
-    public function traiterRechargement(Request $request, SmsRechargement $rechargement): JsonResponse
-    {
-        if ($rechargement->statut !== 'payee') {
-            return response()->json(['message' => 'Le paiement doit être confirmé avant de traiter le rechargement.'], 422);
-        }
-
-        $config = ConfigSms::configuration();
-        $config->increment('solde_sms', $rechargement->quantite_sms);
-
-        $rechargement->update([
-            'statut' => 'traitee',
-            'traitee_le' => now(),
-            'traite_par_id' => $request->user()->id,
-        ]);
-
-        return response()->json([
-            'data' => $rechargement->refresh(),
-            'solde_sms' => $config->refresh()->solde_sms,
-        ]);
-    }
-
-    private function marquerPaye(SmsRechargement $rechargement, string $transactionId): void
-    {
-        if ($rechargement->statut !== 'en_attente') {
-            return;
-        }
-
-        $rechargement->update([
-            'statut' => 'payee',
-            'transaction_id' => $transactionId,
-            'payee_le' => now(),
-        ]);
-
-        $this->notifications->notifierDirection(
-            'Recharge SMS payée',
-            "Un paiement de {$rechargement->montant_fcfa} FCFA (réf. {$rechargement->reference}, {$rechargement->quantite_sms} SMS) est arrivé sur ton compte FedaPay. Recharge SMSPartner puis marque la demande comme traitée.",
-            'bell',
-            'success',
-            ['reference' => $rechargement->reference]
-        );
     }
 }

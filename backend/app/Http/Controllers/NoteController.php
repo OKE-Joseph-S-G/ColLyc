@@ -7,6 +7,7 @@ use App\Enums\Role;
 use App\Models\Evaluation;
 use App\Models\Inscription;
 use App\Models\Note;
+use App\Rules\JourDeCours;
 use App\Services\AccesEnseignantService;
 use App\Services\NoteSecuriteService;
 use Illuminate\Http\JsonResponse;
@@ -28,10 +29,15 @@ final class NoteController extends Controller
      * Sécurité : une hausse de plus de +2 points sur la dernière note de la même
      * matière/trimestre exige un justificatif ; avec justificatif la note reste
      * « en_attente » de validation direction (elle n'entre pas dans les bulletins).
+     *
+     * Calandrier : aucune note ne peut être valorisée sur un jour qui n'est pas
+     * un jour de cours, sauf si l'évaluation est explicitement une séance de
+     * rattrapage (le samedi reste alors refusé : on y rattrape le cours officiel).
      */
     public function enregistrer(Request $request, Evaluation $evaluation): JsonResponse
     {
         $this->autoriserEvaluation($request, $evaluation);
+        $this->refuserJourNonCours($evaluation);
 
         $donnees = $request->validate([
             'notes' => ['required', 'array', 'min:1'],
@@ -51,11 +57,24 @@ final class NoteController extends Controller
 
         foreach ($donnees['notes'] as $index => $note) {
             $estAbsent = (bool) ($note['absent'] ?? false);
-            $valeur = $estAbsent ? null : (isset($note['valeur']) ? (float) $note['valeur'] : null);
+            $valeur = isset($note['valeur']) && $note['valeur'] !== null ? (float) $note['valeur'] : null;
 
-            $controle = $valeur !== null
-                ? $this->securite->controlesHausse((int) $note['inscription_id'], $classeMatiereId, $trimestreId, $valeur, $note['justificatif'] ?? null)
-                : ['statut' => NoteStatut::Validee, 'note_precedente' => null, 'justificatif' => null];
+            if (! $estAbsent && $valeur === null) {
+                throw ValidationException::withMessages([
+                    "notes.{$index}.valeur" => 'Une valeur est requise, sauf si l\'élève est déclaré absent.',
+                ]);
+            }
+
+            $controle = $estAbsent
+                ? ['statut' => NoteStatut::Validee, 'note_precedente' => null, 'justificatif' => null]
+                : $this->securite->controlesHausse(
+                    (int) $note['inscription_id'],
+                    $classeMatiereId,
+                    $trimestreId,
+                    $valeur,
+                    $note['justificatif'] ?? null,
+                    $evaluation->getKey(),
+                );
 
             Note::query()->updateOrCreate(
                 [
@@ -87,6 +106,7 @@ final class NoteController extends Controller
     public function importer(Request $request, Evaluation $evaluation): JsonResponse
     {
         $this->autoriserEvaluation($request, $evaluation);
+        $this->refuserJourNonCours($evaluation);
 
         $request->validate([
             'fichier' => ['required', 'file', 'max:2048', 'mimes:csv,txt'],
@@ -163,7 +183,7 @@ final class NoteController extends Controller
             $valeurFloat = (float) $valeurNumerique;
 
             try {
-                $controle = $this->securite->controlesHausse($inscriptionId, $classeMatiereId, $trimestreId, $valeurFloat, $justificatif);
+                $controle = $this->securite->controlesHausse($inscriptionId, $classeMatiereId, $trimestreId, $valeurFloat, $justificatif, $evaluation->getKey());
             } catch (ValidationException) {
                 $ignores[] = "Ligne {$ligne} : matricule « {$matricule} » — hausse > +2 sans justificatif.";
 
@@ -223,6 +243,7 @@ final class NoteController extends Controller
                 'matiere' => $note->evaluation?->classeMatiere?->matiere?->nom,
                 'type' => $note->evaluation?->type?->value,
                 'evaluation' => $note->evaluation?->titre ?? 'Évaluation #'.$note->evaluation_id,
+                'note_max' => $note->evaluation?->note_max !== null ? (float) $note->evaluation->note_max : null,
                 'note' => (float) $note->valeur,
                 'note_precedente' => $note->note_precedente !== null ? (float) $note->note_precedente : null,
                 'hausse' => $note->note_precedente !== null ? round((float) $note->valeur - (float) $note->note_precedente, 2) : null,
@@ -272,5 +293,27 @@ final class NoteController extends Controller
                 abort(403, 'Vous ne pouvez saisir des notes que pour vos matières.');
             }
         }
+    }
+
+    /**
+     * Refus 422 de toute valorisation de note hors jour de cours.
+     *
+     * La seule dérogation est l'évaluation explicitement marquée `rattrapage` :
+     * une séance de récupération (samedi, congé, vacances) est alors saisissable.
+     * Un jour férié chômé n'est jamais rattrapable et reste donc refusé.
+     * Une évaluation sans date n'est pas datée : rien à opposer à la saisie.
+     */
+    private function refuserJourNonCours(Evaluation $evaluation): void
+    {
+        $date = $evaluation->date_evaluation;
+
+        if ($date === null) {
+            return;
+        }
+
+        (new JourDeCours('de note', autoriserRattrapage: $evaluation->autoriseRattrapage()))
+            ->validate('date_evaluation', $date->toDateString(), function (string $message): never {
+                throw ValidationException::withMessages(['date_evaluation' => $message]);
+            });
     }
 }

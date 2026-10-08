@@ -12,6 +12,9 @@
                          display: table; width: 100%; background-color: #f2f7f4; }
         .etablissement .col { display: table-cell; width: 33.3%; vertical-align: top; font-size: 9px; line-height: 1.45; }
         .etablissement .nom { font-size: 12px; font-weight: bold; color: #1a5c2e; text-transform: uppercase; text-align: center; }
+        .etablissement .sigle { font-size: 10px; font-weight: bold; color: #1a5c2e; text-align: center; }
+        .etablissement .logo { max-height: 46px; max-width: 60px; }
+        .etablissement .mentions { font-size: 7.5px; color: #444; }
         .titre-bulletin { text-align: center; margin: 10px 0 6px 0; }
         .titre-bulletin h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
         .titre-bulletin .periode { font-size: 10px; color: #444; }
@@ -48,20 +51,33 @@
         <div class="devise">Fraternité — Justice — Travail</div>
     </div>
 
+    @php($etab = $bulletin->inscription?->classe?->etablissement)
     <div class="etablissement">
         <div class="col">
-            @if ($bulletin->inscription?->classe?->etablissement)
-                {{ $bulletin->inscription->classe->etablissement->nom }}<br>
-                {{ $bulletin->inscription->classe->etablissement->ville }}
+            @if ($etab?->logoDataUri())
+                <img class="logo" src="{{ $etab->logoDataUri() }}" alt="Logo"><br>
+            @endif
+            @if ($etab?->rccm)
+                <span class="mentions">RCCM : {{ $etab->rccm }}</span><br>
+            @endif
+            @if ($etab?->ineps)
+                <span class="mentions">INEPS : {{ $etab->ineps }}</span>
             @endif
         </div>
         <div class="col nom">
-            {{ $bulletin->inscription?->classe?->etablissement?->nom ?? 'ÉTABLISSEMENT' }}<br>
-            Année scolaire {{ $anneeLibelle }}
+            {{ $etab?->nom ?? 'ÉTABLISSEMENT' }}
+            @if ($etab?->sigle)
+                <div class="sigle">({{ $etab->sigle }})</div>
+            @endif
+            <div>Année scolaire {{ $anneeLibelle }}</div>
+            @if ($etab?->entete)
+                <div class="mentions">{{ $etab->entete }}</div>
+            @endif
         </div>
         <div class="col" style="text-align:right">
-            Tél : {{ $bulletin->inscription?->classe?->etablissement?->telephone ?? '—' }}<br>
-            Email : {{ $bulletin->inscription?->classe?->etablissement?->email ?? '—' }}
+            @if ($etab?->ville){{ $etab->ville }}<br>@endif
+            Tél : {{ $etab?->telephone ?? '—' }}<br>
+            Email : {{ $etab?->email ?? '—' }}
         </div>
     </div>
 

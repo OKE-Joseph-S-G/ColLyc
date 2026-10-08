@@ -16,6 +16,7 @@ final class EvaluationResource extends JsonResource
             'type' => $this->type?->value,
             'numero' => $this->numero,
             'date_evaluation' => $this->date_evaluation?->toDateString(),
+            'rattrapage' => (bool) $this->rattrapage,
             'duree_minutes' => $this->duree_minutes,
             'note_max' => (float) $this->note_max,
             'titre' => $this->titre,

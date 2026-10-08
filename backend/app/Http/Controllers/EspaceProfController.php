@@ -48,7 +48,10 @@ final class EspaceProfController extends Controller
             ]);
         }
 
-        $trimestre = Trimestre::query()->where('actif', true)->first() ?? Trimestre::query()->latest('id')->first();
+        $trimestre = Trimestre::query()
+            ->where('actif', true)
+            ->with('anneeScolaire:id,libelle')
+            ->first() ?? Trimestre::query()->latest('id')->with('anneeScolaire:id,libelle')->first();
 
         $classesPrincipales = Classe::query()
             ->where('professeur_principal_id', $enseignant->id)
@@ -117,6 +120,7 @@ final class EspaceProfController extends Controller
 
         return response()->json([
             'data' => [
+                'annee_scolaire' => $trimestre?->anneeScolaire?->libelle,
                 'enseignant' => [
                     'matricule' => $enseignant->matricule,
                     'nom' => trim(($enseignant->prenoms ?? '').' '.($enseignant->nom ?? '')),

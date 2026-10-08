@@ -16,6 +16,10 @@ use Illuminate\Support\Collection;
  */
 final class AccesEnseignantService
 {
+    public function __construct(
+        private readonly TuteurCompteService $tuteurs,
+    ) {}
+
     /** @return Collection<int, int> */
     public function idsClasses(User $user): Collection
     {
@@ -38,14 +42,23 @@ final class AccesEnseignantService
             ->map(fn ($id): int => (int) $id);
     }
 
-    /** L'enseignant a-t-il accès à cette classe ? */
+    /**
+     * Accès à une classe selon le rôle :
+     * — enseignant : uniquement ses classes ;
+     * — parent : uniquement les classes où il a un enfant ;
+     * — autres rôles (direction) : accès complet.
+     */
     public function classeAccessible(User $user, Classe $classe): bool
     {
-        if (! $user->hasRole(Role::Enseignant)) {
-            return true;
+        if ($user->hasRole(Role::Enseignant)) {
+            return $this->idsClasses($user)->contains($classe->getKey());
         }
 
-        return $this->idsClasses($user)->contains($classe->getKey());
+        if ($user->hasRole(Role::Parent)) {
+            return $this->tuteurs->classeAccessible($user, $classe);
+        }
+
+        return true;
     }
 
     /** Fiche enseignant liée au compte, ou null (compte sans fiche). */

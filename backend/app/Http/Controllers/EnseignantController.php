@@ -8,8 +8,8 @@ use App\Models\Classe;
 use App\Models\ClasseMatiere;
 use App\Models\Enseignant;
 use App\Models\Etablissement;
-use App\Models\Matiere;
 use App\Models\User;
+use App\Rules\ExisteDansLePerimetre;
 use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -168,7 +168,7 @@ final class EnseignantController extends Controller
     {
         $donnees = $request->validate([
             'matiere_id' => ['required', 'integer', 'exists:matieres,id'],
-            'enseignant_id' => ['nullable', 'integer', 'exists:enseignants,id'],
+            'enseignant_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Enseignant::class, 'enseignant', "L'")],
         ]);
 
         $classeMatiere = ClasseMatiere::query()
@@ -261,12 +261,16 @@ final class EnseignantController extends Controller
 
     /**
      * Affecte (ou retire) le professeur principal d'une classe.
-     * Le professeur principal doit déjà enseigner au moins une matière dans la classe.
+     *
+     * Règle métier : un enseignant ne peut être professeur principal d'une classe que
+     * s'il y ENSEIGNE, c'est-à-dire s'il porte au moins une affectation dans cette
+     * classe. Aucune matière n'est désormais attribuée automatiquement : le refus est
+     * explicite, l'affectation d'une matière relevant de l'écran des affectations.
      */
     public function affecterProfesseurPrincipal(Request $request, Classe $classe): JsonResponse
     {
         $donnees = $request->validate([
-            'enseignant_id' => ['nullable', 'integer', 'exists:enseignants,id'],
+            'enseignant_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Enseignant::class, 'enseignant', "L'")],
         ]);
 
         $enseignantId = $donnees['enseignant_id'] ?? null;
@@ -280,58 +284,31 @@ final class EnseignantController extends Controller
                 ], 422);
             }
 
-            $enseigneDansLaClasse = ClasseMatiere::query()
-                ->where('classe_id', $classe->id)
-                ->where('enseignant_id', $enseignantId)
-                ->exists();
-
-            if (! $enseigneDansLaClasse) {
-                $matiereLibre = ClasseMatiere::query()
-                    ->where('classe_id', $classe->id)
-                    ->whereNull('enseignant_id')
-                    ->when(
-                        $enseignant?->matiere_id !== null,
-                        fn ($q) => $q->where('matiere_id', $enseignant->matiere_id),
-                    )
-                    ->first();
-
-                if ($matiereLibre === null) {
-                    $message = $enseignant?->matiere_id !== null
-                        ? 'Aucune matière de '
-                            .($enseignant->matiere?->nom ?? 'sa matière principale')
-                            .' n\'est libre dans la classe '
-                            .$classe->nom
-                            .' pour y affecter automatiquement le professeur principal '
-                            .$nomEnseignant.'.'
-                        : 'Aucune matière libre dans la classe '
-                            .$classe->nom
-                            .' pour y affecter automatiquement le professeur principal '
-                            .$nomEnseignant.'.';
-
-                    return response()->json([
-                        'message' => $message,
-                        'errors' => ['enseignant_id' => ['Cet enseignant n\'enseigne pas dans cette classe et aucune matière libre ne correspond.']],
-                    ], 422);
-                }
-
-                $matiereLibre->update(['enseignant_id' => $enseignantId]);
-
-                $this->notifications->notifierEnseignant(
-                    $enseignant,
-                    'Nouvelle affectation',
-                    'Vous êtes affecté(e) à '
-                        .($matiereLibre->matiere?->nom ?? 'une nouvelle matière')
-                        .' en classe '
-                        .$classe->nom
-                        .'.',
-                    'school',
-                    'info',
-                    ['Classe' => $classe->nom],
-                );
+            if (! $this->enseigneDansLaClasse($classe, $enseignantId)) {
+                return response()->json([
+                    'message' => $this->messagePPSansEnseignement($classe, $nomEnseignant),
+                    'errors' => ['enseignant_id' => ['Cet enseignant n\'enseigne pas dans cette classe : il ne peut pas en être le professeur principal.']],
+                ], 422);
             }
         }
 
         $classe->update(['professeur_principal_id' => $enseignantId]);
+
+        // La matière Conduite ne peut être assurée que par le Professeur Principal
+        // de la classe. Dès qu'un PP est désigné, on lui en confie automatiquement
+        // l'affectation (elle restait vide sinon, la Conduite n'ayant pas de matière
+        // standard parmi les enseignants).
+        if ($enseignantId !== null) {
+            $ceConduite = ClasseMatiere::query()
+                ->where('classe_id', $classe->id)
+                ->whereHas('matiere', fn ($q) => $q->where('est_conduite', true))
+                ->whereNull('enseignant_id')
+                ->first();
+
+            if ($ceConduite !== null) {
+                $ceConduite->update(['enseignant_id' => $enseignantId]);
+            }
+        }
 
         $this->notifications->notifierDirection(
             $enseignantId === null ? 'Professeur principal retiré' : 'Professeur principal désigné',
@@ -372,14 +349,18 @@ final class EnseignantController extends Controller
      * Enregistre en une seule requête le professeur principal et toutes
      * les affectations par matière de la classe (remplacement du sauvegarde
      * ligne par ligne). Les enseignants concernés sont notifiés.
+     *
+     * Même règle que pour une désignation isolée : le professeur principal doit
+     * enseigner dans la classe, soit par une affectation déjà enregistrée, soit
+     * par une affectation contenue dans le lot qui accompagne la désignation.
      */
     public function affecterEnseignants(Request $request, Classe $classe): JsonResponse
     {
         $donnees = $request->validate([
-            'professeur_principal_id' => ['nullable', 'integer', 'exists:enseignants,id'],
+            'professeur_principal_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Enseignant::class, 'enseignant', "L'")],
             'affectations' => ['sometimes', 'array'],
             'affectations.*.matiere_id' => ['required_with:affectations', 'integer', 'exists:matieres,id'],
-            'affectations.*.enseignant_id' => ['nullable', 'integer', 'exists:enseignants,id'],
+            'affectations.*.enseignant_id' => ['nullable', 'integer', new ExisteDansLePerimetre(Enseignant::class, 'enseignant', "L'")],
         ]);
 
         $affectations = $donnees['affectations'] ?? [];
@@ -413,36 +394,11 @@ final class EnseignantController extends Controller
                     ], 422);
                 }
 
-                $enseigneDeja = ClasseMatiere::query()
-                    ->where('classe_id', $classe->id)
-                    ->where('enseignant_id', $ppId)
-                    ->exists();
-
-                if (! $enseigneDeja && ! $profsDuLot->contains($ppId)) {
-                    $matiereLibre = ClasseMatiere::query()
-                        ->where('classe_id', $classe->id)
-                        ->whereNull('enseignant_id')
-                        ->whereNotIn('matiere_id', collect($affectations)->pluck('matiere_id'))
-                        ->when(
-                            $pp?->matiere_id !== null,
-                            fn ($q) => $q->where('matiere_id', $pp->matiere_id),
-                        )
-                        ->first();
-
-                    if ($matiereLibre === null) {
-                        return response()->json([
-                            'message' => 'Aucune matière libre dans la classe '
-                                .$classe->nom
-                                .' pour y affecter automatiquement le professeur principal '
-                                .$nomPp.'.',
-                            'errors' => ['professeur_principal_id' => ['Cet enseignant n\'enseigne pas dans cette classe et aucune matière n\'est libre.']],
-                        ], 422);
-                    }
-
-                    $affectations[] = [
-                        'matiere_id' => $matiereLibre->matiere_id,
-                        'enseignant_id' => $ppId,
-                    ];
+                if (! $this->enseigneDansLaClasse($classe, $ppId) && ! $profsDuLot->contains($ppId)) {
+                    return response()->json([
+                        'message' => $this->messagePPSansEnseignement($classe, $nomPp),
+                        'errors' => ['professeur_principal_id' => ['Cet enseignant n\'enseigne pas dans cette classe : il ne peut pas en être le professeur principal.']],
+                    ], 422);
                 }
             }
         }
@@ -578,6 +534,28 @@ final class EnseignantController extends Controller
                 'affectations' => $programme->values(),
             ],
         ]);
+    }
+
+    /**
+     * Règle du professeur principal : l'enseignant doit porter au moins une affectation
+     * dans la classe, sinon il ne peut pas en assurer la direction.
+     */
+    private function enseigneDansLaClasse(Classe $classe, int $enseignantId): bool
+    {
+        return ClasseMatiere::query()
+            ->where('classe_id', $classe->getKey())
+            ->where('enseignant_id', $enseignantId)
+            ->exists();
+    }
+
+    /** Message de refus, nom de l'enseignant et classe cités quand ils sont connus. */
+    private function messagePPSansEnseignement(Classe $classe, ?string $nomEnseignant): string
+    {
+        return sprintf(
+            '%s n\'enseigne pas dans la classe %s : il ne peut pas en être le professeur principal.',
+            $nomEnseignant ?? 'Cet enseignant',
+            $classe->nom,
+        );
     }
 
     /**

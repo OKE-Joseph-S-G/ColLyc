@@ -2,13 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Role;
 use App\Enums\TypeEvaluation;
 use App\Models\AnneeScolaire;
+use App\Models\Bulletin;
 use App\Models\Classe;
 use App\Models\ClasseMatiere;
 use App\Models\Conduite;
 use App\Models\Eleve;
-use App\Models\Etablissement;
 use App\Models\Evaluation;
 use App\Models\Inscription;
 use App\Models\Matiere;
@@ -16,7 +17,9 @@ use App\Models\Niveau;
 use App\Models\Note;
 use App\Models\Trimestre;
 use App\Models\User;
+use Database\Factories\EtablissementFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class ClassementsEtPdfTest extends TestCase
@@ -35,12 +38,12 @@ class ClassementsEtPdfTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::factory()->create(['role' => 'super_admin']);
+        $this->admin = User::factory()->create(['role' => Role::Directeur->value]);
 
         $annee = AnneeScolaire::factory()->create(['active' => true]);
         $this->trimestre = Trimestre::factory()->for($annee)->numero(1)->create();
         $niveau = Niveau::factory()->create();
-        $this->classe = Classe::factory()->for($niveau)->for(Etablissement::factory())
+        $this->classe = Classe::factory()->for($niveau)->for(EtablissementFactory::etablissementDuScenario())
             ->create(['nom' => '6ème A', 'annee_scolaire_id' => $annee->id]);
 
         // Deux matières : MATHS (coef 3) + Conduite (coef 1)
@@ -157,5 +160,58 @@ class ClassementsEtPdfTest extends TestCase
         $this->withToken($this->token)->getJson('/api/v1/trimestres')
             ->assertOk()
             ->assertJsonStructure(['data' => [['id', 'numero', 'actif']]]);
+    }
+
+    public function test_classement_ne_genere_pas_de_requetes_n_plus_un(): void
+    {
+        $compterRequetes = function (): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+
+            $this->withToken($this->token)
+                ->getJson("/api/v1/classes/{$this->classe->id}/classement?trimestre_id={$this->trimestre->id}")
+                ->assertOk();
+
+            $nombre = $this->requetesMetier();
+            DB::disableQueryLog();
+
+            return $nombre;
+        };
+
+        $requetesAvecTroisBulletins = $compterRequetes();
+
+        // Cinq bulletins supplémentaires : le nombre de requêtes doit rester constant.
+        foreach (range(1, 5) as $index) {
+            $inscription = Inscription::factory()
+                ->for(Eleve::factory())
+                ->for($this->classe)
+                ->create(['annee_scolaire_id' => $this->classe->annee_scolaire_id]);
+
+            Bulletin::query()->create([
+                'inscription_id' => $inscription->id,
+                'trimestre_id' => $this->trimestre->id,
+                'moyenne_generale' => 10 + $index * 0.5,
+                'rang' => 3 + $index,
+                'effectif_classe' => 8,
+            ]);
+        }
+
+        $this->assertSame($requetesAvecTroisBulletins, $compterRequetes());
+    }
+
+    /**
+     * Requêtes déclenchées par la fonctionnalité, hors authentification.
+     *
+     * Sanctum résout le porteur du jeton, puis le scope d'établissement recharge
+     * parfois le même utilisateur : ce coût est identique à chaque requête et ne
+     * dit rien du nombre de requêtes dues aux données.
+     */
+    private function requetesMetier(): int
+    {
+        return count(array_filter(
+            DB::getQueryLog(),
+            static fn (array $requete): bool => ! str_contains($requete['query'], 'personal_access_tokens')
+                && ! str_starts_with($requete['query'], 'select * from `users` where `users`.`id` = ?'),
+        ));
     }
 }

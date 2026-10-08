@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AppartientAUnEtablissement;
 use Database\Factories\AnneeScolaireFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,11 +11,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class AnneeScolaire extends Model
 {
     /** @use HasFactory<AnneeScolaireFactory> */
-    use HasFactory;
+    use AppartientAUnEtablissement, HasFactory;
 
     protected $table = 'annee_scolaires';
 
     protected $fillable = [
+        'etablissement_id',
         'libelle',
         'date_debut',
         'date_fin',
@@ -25,6 +27,18 @@ class AnneeScolaire extends Model
     public function trimestres(): HasMany
     {
         return $this->hasMany(Trimestre::class)->orderBy('numero');
+    }
+
+    /** @return HasMany<JourFerie, $this> */
+    public function joursFeries(): HasMany
+    {
+        return $this->hasMany(JourFerie::class)->orderBy('date');
+    }
+
+    /** @return HasMany<PeriodeNonCours, $this> */
+    public function periodesNonCours(): HasMany
+    {
+        return $this->hasMany(PeriodeNonCours::class)->orderBy('date_debut');
     }
 
     /** @return HasMany<Classe, $this> */

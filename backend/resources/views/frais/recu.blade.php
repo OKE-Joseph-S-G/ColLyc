@@ -10,6 +10,9 @@
         .entete-republique .devise { font-size: 8px; font-style: italic; letter-spacing: 2px; }
         .etablissement { margin-top: 6px; padding: 5px 8px; border: 1.5px solid #1a5c2e; border-radius: 3px; background-color: #f2f7f4; text-align: center; }
         .etablissement .nom { font-size: 12px; font-weight: bold; color: #1a5c2e; text-transform: uppercase; }
+        .etablissement .sigle { font-size: 10px; font-weight: bold; color: #1a5c2e; }
+        .etablissement .logo { max-height: 46px; max-width: 60px; }
+        .etablissement .mentions { font-size: 7.5px; color: #444; }
         .titre { text-align: center; margin: 10px 0 6px 0; }
         .titre h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
         .titre .numero-quittance { font-size: 11px; font-weight: bold; color: #b30000; }
@@ -25,6 +28,8 @@
         .signatures { margin-top: 24px; width: 100%; border-collapse: collapse; }
         .signatures td { width: 50%; padding: 6px; text-align: center; font-size: 9px; }
         .signatures .zone { margin-top: 34px; border-top: 1px solid #555; padding-top: 2px; font-style: italic; }
+        .signature-img { max-height: 46px; max-width: 160px; }
+        .cachet-img { max-height: 72px; max-width: 90px; opacity: .9; margin-top: 4px; }
         .pied { position: fixed; bottom: -20px; left: 0; right: 0; text-align: center; font-size: 7.5px; color: #777; }
     </style>
 </head>
@@ -37,8 +42,23 @@
     </div>
 
     <div class="etablissement">
-        <div class="nom">{{ $etablissement?->nom ?? 'ÉTABLISSEMENT' }}</div>
-        <div>Année scolaire {{ $etablissement ? '' : '' }} — {{ $paiement->date_paiement?->format('d/m/Y') }}</div>
+        @if ($etablissement?->logoDataUri())
+            <img class="logo" src="{{ $etablissement->logoDataUri() }}" alt="Logo"><br>
+        @endif
+        <div class="nom">
+            {{ $etablissement?->nom ?? 'ÉTABLISSEMENT' }}
+            @if ($etablissement?->sigle) ({{ $etablissement->sigle }}) @endif
+        </div>
+        <div>Reçu daté du {{ $paiement->date_paiement?->format('d/m/Y') }}</div>
+        @if ($etablissement?->entete)
+            <div class="mentions">{{ $etablissement->entete }}</div>
+        @endif
+        @if ($etablissement?->rccm || $etablissement?->ineps)
+            <div class="mentions">
+                @if ($etablissement->rccm) RCCM : {{ $etablissement->rccm }} @endif
+                @if ($etablissement->ineps) · INEPS : {{ $etablissement->ineps }} @endif
+            </div>
+        @endif
     </div>
 
     <div class="titre">
@@ -73,7 +93,7 @@
         <tbody>
             <tr>
                 <td>{{ $frais?->libelle ?? 'Frais de scolarité' }}</td>
-                <td>{{ $paiement->mode_paiement }}</td>
+                <td>{{ str_replace('_', ' ', ucfirst($paiement->mode_paiement)) }}</td>
                 <td>{{ number_format((float) $paiement->montant, 0, ',', ' ') }}</td>
                 <td>{{ $paiement->date_paiement?->format('d/m/Y') }}</td>
             </tr>
@@ -94,7 +114,13 @@
             </td>
             <td>
                 L'Intendant / Direction
+                @if ($etablissement?->signatureDataUri())
+                    <img class="signature-img" src="{{ $etablissement->signatureDataUri() }}" alt="Signature"><br>
+                @endif
                 <div class="zone">&nbsp;</div>
+                @if ($etablissement?->cachetDataUri())
+                    <img class="cachet-img" src="{{ $etablissement->cachetDataUri() }}" alt="Cachet">
+                @endif
             </td>
         </tr>
     </table>

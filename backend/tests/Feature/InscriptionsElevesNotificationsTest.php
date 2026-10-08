@@ -2,15 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Role;
 use App\Enums\StatutInscription;
 use App\Models\AnneeScolaire;
 use App\Models\Classe;
 use App\Models\Eleve;
-use App\Models\Etablissement;
 use App\Models\Inscription;
 use App\Models\Niveau;
 use App\Models\User;
 use App\Notifications\CollycNotification;
+use Database\Factories\EtablissementFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -24,7 +25,7 @@ class InscriptionsElevesNotificationsTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin = User::factory()->create(['role' => 'super_admin']);
+        $this->admin = User::factory()->create(['role' => Role::Directeur->value]);
     }
 
     private function login(): string
@@ -43,7 +44,7 @@ class InscriptionsElevesNotificationsTest extends TestCase
         $annee = AnneeScolaire::factory()->create();
         $classe = Classe::factory()
             ->for(Niveau::factory()->create())
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
 
         $token = $this->login();
@@ -108,11 +109,11 @@ class InscriptionsElevesNotificationsTest extends TestCase
         $annee = AnneeScolaire::factory()->create();
         $classeA = Classe::factory()
             ->for(Niveau::factory()->create())
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
         $classeB = Classe::factory()
             ->for(Niveau::factory()->create())
-            ->for(Etablissement::factory())
+            ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
 
         $eleveA = Eleve::factory()->create(['sexe' => 'M']);

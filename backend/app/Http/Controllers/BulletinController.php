@@ -8,6 +8,7 @@ use App\Models\Bulletin;
 use App\Models\Classe;
 use App\Models\Eleve;
 use App\Models\Trimestre;
+use App\Rules\ExisteDansLePerimetre;
 use App\Services\AccesEnseignantService;
 use App\Services\BulletinService;
 use App\Services\NotificationService;
@@ -32,8 +33,8 @@ final class BulletinController extends Controller
     public function generer(Request $request): AnonymousResourceCollection
     {
         $donnees = $request->validate([
-            'classe_id' => ['required', 'integer', 'exists:classes,id'],
-            'trimestre_id' => ['required', 'integer', 'exists:trimestres,id'],
+            'classe_id' => ['required', 'integer', new ExisteDansLePerimetre(Classe::class, 'classe')],
+            'trimestre_id' => ['required', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
         ]);
 
         $classe = Classe::query()->findOrFail($donnees['classe_id']);
@@ -67,7 +68,7 @@ final class BulletinController extends Controller
             );
         }
 
-        return BulletinResource::collection($bulletins->load(['inscription.eleve', 'bulletinMatieres.matiere']));
+        return BulletinResource::collection($bulletins->load(['inscription.eleve', 'inscription.classe:id,nom', 'trimestre.anneeScolaire', 'bulletinMatieres.matiere']));
     }
 
     public function show(Request $request, Bulletin $bulletin): BulletinResource

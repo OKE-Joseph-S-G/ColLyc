@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\NoteStatut;
+use App\Models\Concerns\AppartientAUnEtablissementVia;
 use Database\Factories\NoteFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class Note extends Model
 {
     /** @use HasFactory<NoteFactory> */
-    use HasFactory;
+    use AppartientAUnEtablissementVia, HasFactory;
 
     protected $fillable = [
         'evaluation_id',
@@ -22,6 +23,17 @@ class Note extends Model
         'justificatif',
         'statut',
     ];
+
+    /**
+     * Cette table ne porte pas de colonne `etablissement_id` : elle appartient
+     * à l'établissement de l'élève inscrit.
+     *
+     * @return list<array{0: string, 1: class-string<Model>}>
+     */
+    public static function cheminVersEtablissement(): array
+    {
+        return static::viaInscription('inscription_id');
+    }
 
     /** @return BelongsTo<Evaluation, $this> */
     public function evaluation(): BelongsTo

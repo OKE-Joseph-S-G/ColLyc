@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion-v'
 import { useAuth } from '../stores/auth.js'
@@ -26,6 +26,10 @@ const confirmationMdp = ref('')
 const oubliEnCours = ref(false)
 const msgOubli = ref('')
 const erreurOubli = ref('')
+
+// Les adresses @collyc.bj sont des identifiants système : elles ne reçoivent
+// pas de courrier. On le signale pour rediriger vers le téléphone.
+const identifiantSysteme = computed(() => /@collyc\.bj$/i.test(oubliIdentifiant.value.trim()))
 
 function ouvrirOubli () {
   oubliIdentifiant.value = identifiant.value || ''
@@ -319,7 +323,7 @@ onMounted(() => window.addEventListener('mousemove', surSouris, { passive: true 
     <UiModal :ouvert="oubliOuvert" @fermer="fermerOubli" titre="Mot de passe oublié" sous-titre="Réinitialisation par code de sécurité">
       <template v-if="etapeOubli === 'demande'">
         <p class="text-sm text-slate-600 dark:text-slate-300 mb-4 leading-relaxed">
-          Entrez l'email ou le téléphone de votre compte : un code à 6 chiffres vous sera envoyé. Il expire après 15 minutes.
+          Entrez la <strong>numéro de téléphone</strong> enregistré (recommandé) ou votre email : un code à 6 chiffres vous sera envoyé. Il expire après 15 minutes.
         </p>
         <label class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide mb-2">Email ou téléphone</label>
         <input
@@ -327,8 +331,14 @@ onMounted(() => window.addEventListener('mousemove', surSouris, { passive: true 
           type="text"
           @keyup.enter="demanderCode"
           class="block w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/20 transition-all"
-          placeholder="ex : admin@collyc.bj ou 01 97 03 33 33"
+          placeholder="ex : 01 97 03 33 33 ou email fonctionnel"
         >
+        <div v-if="identifiantSysteme" class="mt-3 flex items-start gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-amber-700 dark:text-amber-400 text-xs leading-relaxed">
+          <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            Cette adresse (<span class="font-mono">@collyc.bj</span>) est un identifiant de connexion généré par le système : elle ne reçoit pas de courrier. Entrez plutôt le <strong>numéro de téléphone</strong> enregistré auprès de votre école, ou demandez à l'école de mettre à jour votre email.
+          </span>
+        </div>
       </template>
 
       <template v-else-if="etapeOubli === 'code'">

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, apiUpload, ouvrirPdfUrl } from '../services/api.js'
 import {
   Building2, Users, School, GraduationCap, RefreshCw, Loader2,

@@ -12,6 +12,7 @@ import AlerteJourNonOuvre from '../components/AlerteJourNonOuvre.vue'
 
 const { state } = useAuth()
 const estEnseignant = computed(() => state.user?.role === 'enseignant')
+const route = useRoute()
 
 const classes = ref([])
 const classeId = ref('')
@@ -315,7 +316,6 @@ async function soumettreImport () {
 
 onMounted(async () => {
   await chargerClasses()
-  const route = useRoute()
 
   if (estEnseignant.value) {
     try {

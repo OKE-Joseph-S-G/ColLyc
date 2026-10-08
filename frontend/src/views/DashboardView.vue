@@ -257,6 +257,8 @@ function reconnecter() {
 
     <!-- Recouvrement de la scolarité -->
     <motion.div
+      :key="'scolarite'"
+      v-if="scolarite !== null"
       :initial="{ opacity: 0, y: 24 }" :animate="{ opacity: 1, y: 0 }" :transition="{ type: 'spring', stiffness: 120, damping: 18, delay: 0.23 }"
       class="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm"
     >

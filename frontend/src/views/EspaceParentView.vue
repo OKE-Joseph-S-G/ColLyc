@@ -707,7 +707,7 @@ onMounted(charger)
     <UiModal
       :ouvert="Boolean(detail)"
       titre="Détail du bulletin"
-      :sous_titre="detail ? `${detail.eleve?.prenoms ?? ''} ${detail.eleve?.nom ?? ''} — T${detail.trimestre} · ${detail.annee_scolaire ?? ''}` : ''"
+      :sous-titre="detail ? `${detail.eleve?.prenoms ?? ''} ${detail.eleve?.nom ?? ''} — T${detail.trimestre} · ${detail.annee_scolaire ?? ''}` : ''"
       large
       @fermer="detail = null"
     >

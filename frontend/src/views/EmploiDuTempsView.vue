@@ -426,7 +426,7 @@ onMounted(chargerClasses)
       :ouvert="modaleOuverte"
       @fermer="modaleOuverte = false"
       :titre="modeEdition ? 'Modifier le créneau' : 'Nouveau créneau'"
-      sous_titre="La matière détermine automatiquement l'enseignant affecté"
+      sous-titre="La matière détermine automatiquement l'enseignant affecté"
     >
       <form class="grid grid-cols-1 sm:grid-cols-2 gap-4" @submit.prevent="enregistrer">
         <div class="sm:col-span-2 space-y-1.5">

@@ -5,7 +5,7 @@ import { X } from '@lucide/vue'
 const props = defineProps({
   ouvert: { type: Boolean, default: false },
   titre: { type: String, default: '' },
-  sous_titre: { type: String, default: '' },
+  sousTitre: { type: String, default: '' },
   large: { type: Boolean, default: false },
 })
 
@@ -33,7 +33,7 @@ const emit = defineEmits(['fermer'])
         <div v-if="titre" class="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div>
             <h3 class="text-lg font-bold text-slate-900 dark:text-white">{{ titre }}</h3>
-            <p v-if="sous_titre" class="text-xs text-slate-400 dark:text-slate-500 mt-0.5 font-medium">{{ sous_titre }}</p>
+            <p v-if="sousTitre" class="text-xs text-slate-400 dark:text-slate-500 mt-0.5 font-medium">{{ sousTitre }}</p>
           </div>
           <button class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-colors" @click="emit('fermer')">
             <X class="w-5 h-5" />

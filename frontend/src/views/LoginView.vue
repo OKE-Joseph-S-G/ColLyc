@@ -316,7 +316,7 @@ onMounted(() => window.addEventListener('mousemove', surSouris, { passive: true 
     </motion.div>
 
     <!-- Modale « Mot de passe oublié » : demande du code puis réinitialisation -->
-    <UiModal :ouvert="oubliOuvert" @fermer="fermerOubli" titre="Mot de passe oublié" sous_titre="Réinitialisation par code de sécurité">
+    <UiModal :ouvert="oubliOuvert" @fermer="fermerOubli" titre="Mot de passe oublié" sous-titre="Réinitialisation par code de sécurité">
       <template v-if="etapeOubli === 'demande'">
         <p class="text-sm text-slate-600 dark:text-slate-300 mb-4 leading-relaxed">
           Entrez l'email ou le téléphone de votre compte : un code à 6 chiffres vous sera envoyé. Il expire après 15 minutes.

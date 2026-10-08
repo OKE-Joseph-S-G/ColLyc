@@ -1,13 +1,16 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useAuth } from '../stores/auth.js'
 import { User, Mail, Lock, Loader2, ArrowRight } from '@lucide/vue'
 
+const { inscription, accueil } = useAuth()
 const router = useRouter()
 
 const nom = ref('')
 const email = ref('')
 const password = ref('')
+const confirmation = ref('')
 const erreur = ref('')
 const chargement = ref(false)
 
@@ -15,18 +18,13 @@ async function soumettre () {
   erreur.value = ''
   chargement.value = true
   try {
-    // Simuler l'inscription
-    await new Promise(r => setTimeout(r, 1500))
-    // On simule une connexion automatique post-inscription
-    localStorage.setItem('collyc_token', 'fake-token-register')
-    localStorage.setItem('collyc_user', JSON.stringify({
-      id: 99,
-      name: nom.value,
+    await inscription({
+      nom: nom.value,
       email: email.value,
-      role_libelle: 'Parent'
-    }))
-    window.dispatchEvent(new Event('auth-change'))
-    router.push({ name: 'dashboard' })
+      password: password.value,
+      password_confirmation: confirmation.value,
+    })
+    router.push(accueil())
   } catch (e) {
     erreur.value = e.message
   } finally {
@@ -51,7 +49,7 @@ async function soumettre () {
       <!-- En-tête -->
       <div class="text-center mb-8">
         <h1 class="text-3xl font-black text-white mb-2 tracking-tight drop-shadow-md">Créer un compte</h1>
-        <p class="text-emerald-50/80 font-medium text-sm drop-shadow">Rejoignez la plateforme ColLyc en tant que parent d'élève.</p>
+        <p class="text-emerald-50/80 font-medium text-sm drop-shadow">Rejoignez la plateforme ColLyc en tant que parent d'élève. Vos identifiants vous sont transmis par l'établissement.</p>
       </div>
 
       <!-- Formulaire -->
@@ -98,6 +96,24 @@ async function soumettre () {
               v-model="password"
               type="password"
               required
+              minlength="8"
+              class="block w-full pl-12 pr-4 py-3.5 bg-white/10 border border-white/20 rounded-xl text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400 focus:bg-white/20 transition-all shadow-sm backdrop-blur-sm"
+              placeholder="8 caractères minimum"
+            >
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="block text-sm font-bold text-white drop-shadow-sm">Confirmer le mot de passe</label>
+          <div class="relative group">
+            <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-white/60 group-focus-within:text-white transition-colors">
+              <Lock class="w-5 h-5" />
+            </div>
+            <input
+              v-model="confirmation"
+              type="password"
+              required
+              minlength="8"
               class="block w-full pl-12 pr-4 py-3.5 bg-white/10 border border-white/20 rounded-xl text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400 focus:bg-white/20 transition-all shadow-sm backdrop-blur-sm"
               placeholder="••••••••"
             >

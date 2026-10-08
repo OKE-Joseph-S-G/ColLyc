@@ -1,15 +1,27 @@
 import { reactive } from 'vue'
-import { api } from '../services/api.js'
+import { api, surSessionExpiree } from '../services/api.js'
 
 const state = reactive({
   user: JSON.parse(localStorage.getItem('collyc_user') ?? 'null'),
 })
 
+// Un 401 vide le stockage côté api.js : on aligne le store et on ramène vers /login,
+// sinon connecte() resterait vrai et la vue protégée s'afficherait hors layout.
+surSessionExpiree(() => { state.user = null })
+
 function estParent () {
   return state.user?.role === 'parent'
 }
 
+// L'administration ColLyc ne gère aucune école : elle pilote la flotte. Son
+// accueil n'est donc pas le tableau de bord scolaire, dont l'API lui ferme
+// l'accès pour ne pas exposer les données d'un client.
+function estPlateforme () {
+  return state.user?.role === 'super_admin'
+}
+
 function accueil () {
+  if (estPlateforme()) return '/plateforme'
   return estParent() ? '/espace' : '/dashboard'
 }
 
@@ -21,6 +33,13 @@ export function useAuth () {
     localStorage.setItem('collyc_token', donnees.token)
     localStorage.setItem('collyc_user', JSON.stringify(donnees.user))
     state.user = donnees.user
+  }
+
+  async function inscription (donnees) {
+    const d = await api.post('/auth/register', donnees)
+    localStorage.setItem('collyc_token', d.token)
+    localStorage.setItem('collyc_user', JSON.stringify(d.user))
+    state.user = d.user
   }
 
   async function premiereConnexion (password) {
@@ -43,5 +62,5 @@ export function useAuth () {
     return d
   }
 
-  return { state, login, premiereConnexion, logout, mettreAJourProfil, connecte, estParent, accueil }
+  return { state, login, inscription, premiereConnexion, logout, mettreAJourProfil, connecte, estParent, estPlateforme, accueil }
 }

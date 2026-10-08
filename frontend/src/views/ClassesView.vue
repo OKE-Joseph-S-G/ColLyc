@@ -27,6 +27,11 @@ const selectionMatiere = reactive({})
 const enregistrementAffectations = ref(false)
 
 // Profs réellement affectés à une matière de la classe (pour le repère visuel).
+// Seuls les enseignants dont la matière standard correspond à la matière du pivot
+// de la colonne sont proposés dans la modale d'affectation (la règle métier interdit
+// d'affecter un prof à une matière autre que sa matière standard).
+const enseignantsDeLaMatiere = (mod) => enseignants.value.filter(ens => Number(ens.matiere_id) === Number(mod.matiere_id))
+
 const profsDeLaClasse = computed(() => {
   if (!classeDetail.value) return []
   const ids = new Set(classeProgramme.value.map(m => selectionMatiere[m.id]).filter(Boolean))
@@ -184,7 +189,6 @@ async function creer () {
     const reponse = await api.post('/classes', {
       nom: nouveau.nom,
       niveau_id: nouveau.niveau_id,
-      etablissement_id: 1,
       annee_scolaire_id: anneeId,
       effectif_max: nouveau.effectif_max,
     })
@@ -384,7 +388,7 @@ onMounted(charger)
       <form class="grid grid-cols-1 sm:grid-cols-2 gap-4" @submit.prevent="creer">
         <div class="space-y-1.5">
           <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Nom de la classe</label>
-          <input v-model="nouveau.nom" placeholder="Ex : 3ème B" required
+          <input v-model="nouveau.nom" placeholder="Ex : 6ème M1" required
             class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm dark:text-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all placeholder-slate-400 dark:placeholder-slate-500">
         </div>
         <div class="space-y-1.5">
@@ -415,7 +419,7 @@ onMounted(charger)
       <form class="grid grid-cols-1 sm:grid-cols-2 gap-4" @submit.prevent="editer">
         <div class="space-y-1.5">
           <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Nom de la classe</label>
-          <input v-model="edition.nom" placeholder="Ex : 3ème B" required
+          <input v-model="edition.nom" placeholder="Ex : 6ème M1" required
             class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm dark:text-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all placeholder-slate-400 dark:placeholder-slate-500">
         </div>
         <div class="space-y-1.5">
@@ -512,7 +516,7 @@ onMounted(charger)
                   <select v-model="selectionMatiere[mat.id]"
                     class="w-32 shrink-0 px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs dark:text-white outline-none transition-all">
                     <option value="">Aucun</option>
-                    <option v-for="ens in enseignants" :key="`${mat.id}-${ens.id}`" :value="ens.id" :disabled="profsPris(mat.id).has(ens.id)">{{ ens.nom_complet }}{{ estPrincipal(ens) ? ' ★ PP' : '' }}</option>
+                    <option v-for="ens in enseignantsDeLaMatiere(mat)" :key="`${mat.id}-${ens.id}`" :value="ens.id" :disabled="profsPris(mat.id).has(ens.id)">{{ ens.nom_complet }}{{ estPrincipal(ens) ? ' ★ PP' : '' }}</option>
                   </select>
                 </div>
               </div>

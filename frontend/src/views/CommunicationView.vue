@@ -3,7 +3,7 @@ import { onMounted, ref, reactive, computed } from 'vue'
 import { api } from '../services/api.js'
 import { toastSucces, toastErreur } from '../stores/toasts.js'
 import { useAuth } from '../stores/auth.js'
-import { Send, MessageSquare, Mail, Bell, Users, Clock, AlertCircle, Loader2, Search, X, Wallet, Settings, RefreshCw, ExternalLink, ShieldCheck } from '@lucide/vue'
+import { Send, MessageSquare, Mail, Bell, Users, Clock, AlertCircle, Loader2, Search, X, Wallet, RefreshCw, Landmark } from '@lucide/vue'
 
 const auth = useAuth()
 const estDirection = computed(() => ['super_admin', 'directeur', 'censeur'].includes(auth.state.user?.role))
@@ -42,29 +42,24 @@ const configSms = reactive({
   routesms_token: '',
   smspartner_api_key: '',
   prix_unitaire_fcfa: 0,
-  commission_pourcentage: 10,
   solde_sms: 0,
-  passeur: 'fedapay',
-  passeur_public: '',
-  passeur_secret: '',
 })
 const rechargements = ref([])
-const montantRecharge = ref(1000)
-const enCoursRecharge = ref(false)
-const enCoursConfig = ref(false)
 
-const passeurLibelle = computed(() => ({ fedapay: 'FedaPay', cinetpay: 'CinetPay', simulation: 'simulation (pas de paiement réel)' }[configSms.passeur] ?? configSms.passeur))
+// Versement déclaré par la direction : l'argent part sur un compte ColLyc,
+// la plateforme vérifie puis crédite. Rien ne se paie depuis ColLyc.
+const versementOuvert = ref(false)
+const enCoursVersement = ref(false)
+const comptesDepots = ref([])
+const formVersement = reactive({ montant_fcfa: 10000, reference_versement: '' })
 
-// Estimation exacte du nombre de SMS crédités (marge incluse) — affichée uniquement à la direction.
+// Estimation exacte du nombre de SMS : le montant entier achète des SMS au
+// tarif fixé par la plateforme, sans marge cachée.
 const nombreSms = computed(() => {
   const p = Number(configSms.prix_unitaire_fcfa) || 0
   if (p <= 0) return 0
-  const marge = Math.min(90, Math.max(0, Number(configSms.commission_pourcentage) || 0))
-  const net = montantRecharge.value - Math.round(montantRecharge.value * marge / 100)
-  return Math.floor(net / p)
+  return Math.floor((Number(formVersement.montant_fcfa) || 0) / p)
 })
-
-const configSmsTokenChamp = computed(() => ({ onoff: 'onoff_token', routesms: 'routesms_token', smspartner: 'smspartner_api_key' }[configSms.driver] ?? null))
 
 async function chargerConfigSms () {
   try {
@@ -77,11 +72,7 @@ async function chargerConfigSms () {
       routesms_token: c.routesms_token ?? '',
       smspartner_api_key: c.smspartner_api_key ?? '',
       prix_unitaire_fcfa: c.prix_unitaire_fcfa ?? 0,
-      commission_pourcentage: c.commission_pourcentage ?? 10,
       solde_sms: c.solde_sms ?? 0,
-      passeur: c.passeur ?? 'fedapay',
-      passeur_public: c.passeur_public ?? '',
-      passeur_secret: c.passeur_secret ?? '',
     })
   } catch (e) {
     toastErreur(e.message || 'Impossible de charger la configuration SMS')
@@ -95,76 +86,46 @@ async function chargerRechargements () {
   } catch (e) {}
 }
 
-async function sauvegarderConfigSms () {
-  enCoursConfig.value = true
+async function chargerDepots () {
   try {
-    await api.put('/sms/configuration', {
-      driver: configSms.driver,
-      sender: configSms.sender,
-      onoff_token: configSms.onoff_token || null,
-      routesms_token: configSms.routesms_token || null,
-      smspartner_api_key: configSms.smspartner_api_key || null,
-      prix_unitaire_fcfa: Number(configSms.prix_unitaire_fcfa) || 0,
-      commission_pourcentage: Number(configSms.commission_pourcentage) || 0,
-      solde_sms: Number(configSms.solde_sms) || 0,
-      passeur: configSms.passeur,
-      passeur_public: configSms.passeur_public || null,
-      passeur_secret: configSms.passeur_secret || null,
-    })
-    toastSucces('Configuration SMS sauvegardée.')
-    await Promise.all([chargerConfigSms(), chargerRechargements()])
+    const res = await api.get('/support/depots')
+    comptesDepots.value = res.data ?? res ?? []
   } catch (e) {
-    toastErreur(e.message || 'Erreur lors de la sauvegarde')
-  } finally {
-    enCoursConfig.value = false
+    comptesDepots.value = []
   }
 }
 
-async function payerRecharge () {
-  if (montantRecharge.value < 100) {
+function ouvrirVersement () {
+  formVersement.reference_versement = ''
+  versementOuvert.value = true
+  chargerDepots()
+}
+
+function fermerVersement () {
+  if (enCoursVersement.value) return
+  versementOuvert.value = false
+}
+
+// Déclare un versement : les SMS arrivent après vérification par ColLyc.
+async function soumettreDemandeCredit () {
+  if (formVersement.montant_fcfa < 100) {
     toastErreur('Montant minimum : 100 FCFA')
     return
   }
-  enCoursRecharge.value = true
+  enCoursVersement.value = true
   try {
-    const res = await api.post('/sms/rechargements', { montant_fcfa: montantRecharge.value })
+    const res = await api.post('/sms/rechargements', {
+      montant_fcfa: Number(formVersement.montant_fcfa),
+      reference_versement: formVersement.reference_versement || null,
+    })
     const r = res.data ?? {}
-    toastSucces(`Demande de recharge ${r.reference ?? ''} créée.`)
-    if (res.pay_url) window.open(res.pay_url, '_blank')
-    montantRecharge.value = 1000
+    toastSucces(`Demande ${r.reference ?? ''} transmise à ColLyc : ${r.quantite_sms ?? ''} SMS seront crédités après vérification du versement.`)
+    versementOuvert.value = false
     await Promise.all([chargerRechargements(), chargerConfigSms()])
   } catch (e) {
-    toastErreur(e.message || 'Erreur lors de la création de la recharge')
+    toastErreur(e.message || "Erreur lors de l'envoi de la demande")
   } finally {
-    enCoursRecharge.value = false
-  }
-}
-
-async function confirmerPaiement (r) {
-  if (r.id == null) return
-  enCoursConfig.value = true
-  try {
-    await api.post(`/sms/rechargements/${r.id}/confirmer`)
-    toastSucces('Paiement confirmé. Rechargez SMSPartner puis marquez la demande comme traitée.')
-    await Promise.all([chargerRechargements(), chargerConfigSms()])
-  } catch (e) {
-    toastErreur(e.message || 'Erreur lors de la confirmation')
-  } finally {
-    enCoursConfig.value = false
-  }
-}
-
-async function traiterRecharge (r) {
-  if (r.id == null) return
-  enCoursConfig.value = true
-  try {
-    const res = await api.post(`/sms/rechargements/${r.id}/traiter`)
-    toastSucces('Rechargement traité — solde crédité de ' + (res.solde_sms ?? '') + ' SMS.')
-    await Promise.all([chargerRechargements(), chargerConfigSms()])
-  } catch (e) {
-    toastErreur(e.message || 'Erreur lors du traitement')
-  } finally {
-    enCoursConfig.value = false
+    enCoursVersement.value = false
   }
 }
 
@@ -172,10 +133,11 @@ function rechargeStatutBadge (s) {
   if (s === 'en_attente') return 'bg-amber-100 text-amber-700 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/25'
   if (s === 'payee') return 'bg-blue-100 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/25'
   if (s === 'traitee') return 'bg-emerald-100 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25'
+  if (s === 'rejetee') return 'bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/25'
   return 'bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
 }
 
-const rechargeStatutsLibelles = { en_attente: 'En attente', payee: 'Payée', traitee: 'Traitée' }
+const rechargeStatutsLibelles = { en_attente: 'En attente', payee: 'Payée', traitee: 'Activée', rejetee: 'Refusée' }
 
 const elevesFiltres = computed(() => {
   const r = rechercheEleve.value.toLowerCase().trim()
@@ -336,6 +298,7 @@ const typesAlertesLibelles = {
   absences: 'Absences non justifiées',
   decrochage: 'Décrochage',
   conduite: 'Conduite',
+  echeance_frais: "Rappel d'échéance",
 }
 
 function utiliserModele(texte) {
@@ -576,153 +539,35 @@ function canalBadgeColor(canal) {
         <div class="bg-slate-900 rounded-2xl shadow-sm p-6 text-white overflow-hidden relative">
           <div class="absolute -right-4 -top-4 w-24 h-24 bg-blue-500/20 rounded-full blur-2xl"></div>
           <h3 class="font-bold text-lg mb-1 relative z-10 flex items-center gap-2"><Wallet class="w-5 h-5 text-blue-400" /> Solde SMS</h3>
-          <p class="text-slate-400 text-sm relative z-10 mb-4">Passerelle : <span class="text-slate-200 font-semibold">{{ configSms.driver }}</span> · {{ configSms.prix_unitaire_fcfa }} FCFA / SMS</p>
+          <p class="text-slate-400 text-sm relative z-10 mb-4">Fournisseur : <span class="text-slate-200 font-semibold">{{ configSms.driver }}</span> · {{ configSms.prix_unitaire_fcfa }} FCFA / SMS</p>
           <div class="flex items-end gap-2 mb-1 relative z-10">
             <div class="text-4xl font-black">{{ configSms.solde_sms }}</div>
             <div class="text-slate-400 pb-1.5 text-sm font-semibold">SMS restants</div>
           </div>
 
-          <form @submit.prevent="payerRecharge" class="relative z-10 mt-5 space-y-2.5">
-            <div class="flex items-center gap-2">
-              <input
-                v-model.number="montantRecharge"
-                type="number"
-                min="100"
-                step="100"
-                placeholder="Montant (FCFA)"
-                class="flex-1 min-w-0 px-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:ring-2 focus:ring-blue-500/30 outline-none"
-              >
-              <span v-if="estDirection" class="text-xs text-slate-400 font-semibold whitespace-nowrap" title="Estimation du nombre de SMS crédités sur ce montant">≈ {{ nombreSms }} SMS</span>
-            </div>
-            <button
-              type="submit"
-              :disabled="enCoursRecharge || montantRecharge < 100"
-              class="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-bold shadow-sm shadow-blue-600/20 disabled:opacity-50 transition-all"
-            >
-              <Loader2 v-if="enCoursRecharge" class="w-4 h-4 animate-spin" />
-              <ExternalLink v-else class="w-4 h-4" />
-              Payer {{ montantRecharge >= 100 ? montantRecharge : 0 }} FCFA {{ configSms.passeur === 'fedapay' ? 'via FedaPay' : configSms.passeur === 'cinetpay' ? 'via CinetPay' : '' }}
-            </button>
-          </form>
+          <button
+            v-if="estDirection"
+            @click="ouvrirVersement"
+            class="relative z-10 mt-5 w-full inline-flex justify-center items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-bold shadow-sm shadow-blue-600/20 transition-all"
+          >
+            <Landmark class="w-4 h-4" />
+            Verser sur un compte ColLyc
+          </button>
 
           <p class="text-[10px] text-slate-500 relative z-10 mt-3 leading-relaxed">
-            Paiement sécurisé via {{ passeurLibelle }}. L'argent crédite le compte de l'école ; la direction recharge SMSPartner puis crédite le solde.
+            Versement sur l'un des comptes ColLyc, puis déclaration depuis ColLyc. Les SMS sont crédités par notre équipe après vérification du versement.
           </p>
-        </div>
-
-        <div v-if="estDirection" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-5">
-          <h3 class="font-bold text-slate-900 dark:text-white mb-1 flex items-center justify-between">
-            Configuration SMS
-            <Settings class="w-4 h-4 text-slate-400" />
-          </h3>
-          <p class="text-[10px] text-slate-400 dark:text-slate-500 mb-4">Fournisseur d'envoi, tarif en FCFA et passerelle de paiement des recharges.</p>
-
-          <div class="space-y-5">
-            <div>
-              <h4 class="text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400 mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">1 · Fournisseur d'envoi</h4>
-              <div class="space-y-3">
-                <div class="grid grid-cols-2 gap-3">
-                  <div>
-                    <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Fournisseur</label>
-                    <select v-model="configSms.driver" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                      <option value="smspartner">SMSPartner (Bénin)</option>
-                      <option value="onoff">Onoff</option>
-                      <option value="routesms">RouteSMS</option>
-                      <option value="log">Log (aucun envoi)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Expéditeur</label>
-                    <input v-model="configSms.sender" placeholder="ColLyc" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                  </div>
-                </div>
-
-                <div v-if="configSms.driver === 'onoff'">
-                  <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Jeton Onoff (ONOFF_API_TOKEN)</label>
-                  <input v-model="configSms.onoff_token" type="password" placeholder="Jeton API Onoff" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                </div>
-                <div v-if="configSms.driver === 'routesms'">
-                  <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Jeton RouteSMS (ROUTESMS_TOKEN)</label>
-                  <input v-model="configSms.routesms_token" type="password" placeholder="Jeton RouteSMS" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                </div>
-                <div v-if="configSms.driver === 'smspartner'">
-                  <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Clé API SMSPartner</label>
-                  <input v-model="configSms.smspartner_api_key" type="password" placeholder="Clé API SMSPartner" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <h4 class="text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400 mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">2 · Tarif en FCFA</h4>
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Prix unitaire (FCFA / SMS)</label>
-                  <input v-model.number="configSms.prix_unitaire_fcfa" type="number" min="0" step="1" placeholder="Ex: 25" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                </div>
-                <div>
-                  <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Solde SMS</label>
-                  <input v-model.number="configSms.solde_sms" type="number" min="0" step="1" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <h4 class="text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:text-blue-400 mb-2 border-b border-slate-100 dark:border-slate-800 pb-1">3 · Passerelle de paiement & marge</h4>
-              <div class="space-y-3">
-                <div>
-                  <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Passerelle des rechargements</label>
-                  <select v-model="configSms.passeur" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                    <option value="fedapay">FedaPay (sandbox)</option>
-                    <option value="cinetpay">CinetPay</option>
-                    <option value="simulation">Simulation (aucun paiement)</option>
-                  </select>
-                </div>
-
-                <div v-if="configSms.passeur !== 'simulation'" class="grid grid-cols-2 gap-3">
-                  <div>
-                    <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Clé publique</label>
-                    <input v-model="configSms.passeur_public" type="password" placeholder="pk_sandbox / pk_live" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Clé secrète</label>
-                    <input v-model="configSms.passeur_secret" type="password" placeholder="sk_sandbox / sk_live" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                  </div>
-                </div>
-
-                <div>
-                  <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Marge conservée par l'école (%)</label>
-                  <input v-model.number="configSms.commission_pourcentage" type="number" min="0" max="90" step="1" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
-                  <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-1">Déduite du montant payé avant conversion en SMS — invisible pour le client.</p>
-                </div>
-              </div>
-            </div>
-
-            <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl text-[10px] text-amber-700 dark:text-amber-300 leading-relaxed">
-              <AlertCircle class="w-4 h-4 shrink-0" />
-              <span>Avec un fournisseur réel et un solde à 0, les SMS sont bloqués jusqu'à ce qu'une recharge payée soit « traitée » (le compteur est alors crédité).</span>
-            </div>
-
-            <button
-              @click="sauvegarderConfigSms"
-              :disabled="enCoursConfig"
-              class="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-slate-900 dark:bg-emerald-600 dark:hover:bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold shadow-sm disabled:opacity-50 transition-all"
-            >
-              <Loader2 v-if="enCoursConfig" class="w-4 h-4 animate-spin" />
-              <ShieldCheck v-else class="w-4 h-4" />
-              Sauvegarder la configuration
-            </button>
-          </div>
         </div>
 
         <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-5">
           <h3 class="font-bold text-slate-900 dark:text-white mb-4 flex items-center justify-between">
-            Recharges
+            Demandes de crédit
             <RefreshCw class="w-4 h-4 text-slate-400 cursor-pointer hover:text-slate-600 dark:hover:text-slate-300" @click="chargerRechargements" />
           </h3>
 
           <div v-if="rechargements.length === 0" class="text-center py-6">
             <Wallet class="w-8 h-8 text-slate-200 dark:text-slate-700 mx-auto mb-2" />
-            <p class="text-xs text-slate-500 dark:text-slate-400">Aucune recharge pour le moment.</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Aucune demande de crédit pour le moment.</p>
           </div>
           <div v-else class="space-y-3 max-h-80 overflow-y-auto pr-1">
             <div v-for="r in rechargements" :key="r.id" class="p-3 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-xl">
@@ -731,29 +576,11 @@ function canalBadgeColor(canal) {
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full" :class="rechargeStatutBadge(r.statut)">{{ rechargeStatutsLibelles[r.statut] ?? r.statut }}</span>
               </div>
               <p class="text-sm font-bold text-slate-900 dark:text-slate-200">{{ r.montant_fcfa }} FCFA <span class="text-slate-400 font-semibold">· {{ r.quantite_sms }} SMS × {{ r.prix_unitaire_fcfa }} FCFA</span></p>
-              <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">{{ r.demandeur }} · {{ r.crea_le }} {{ r.passeur ? `· ${r.passeur}` : '' }}</p>
-              <div v-if="estDirection && (r.statut === 'en_attente' || r.statut === 'payee')" class="flex gap-2 mt-2">
-                <button
-                  v-if="r.statut === 'en_attente'"
-                  @click="confirmerPaiement(r)"
-                  :disabled="enCoursConfig"
-                  class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold disabled:opacity-50 transition-colors"
-                >
-                  <CheckCircle2 v-if="!enCoursConfig" class="w-3 h-3" />
-                  <Loader2 v-else class="w-3 h-3 animate-spin" />
-                  Confirmer le paiement
-                </button>
-                <button
-                  v-if="r.statut === 'payee'"
-                  @click="traiterRecharge(r)"
-                  :disabled="enCoursConfig"
-                  class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold disabled:opacity-50 transition-colors"
-                >
-                  <Loader2 v-if="enCoursConfig" class="w-3 h-3 animate-spin" />
-                  <RefreshCw v-else class="w-3 h-3" />
-                  Marquer rechargée (créditer)
-                </button>
-              </div>
+              <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
+                {{ r.demandeur }} · {{ r.crea_le }}<template v-if="r.reference_versement"> · versement {{ r.reference_versement }}</template>
+              </p>
+              <p v-if="r.motif" class="text-[10px] text-rose-600 dark:text-rose-400 mt-0.5 font-semibold">Refus ColLyc : {{ r.motif }}</p>
+              <p v-else-if="r.statut === 'en_attente'" class="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 font-semibold">En attente de vérification du versement par ColLyc.</p>
             </div>
           </div>
         </div>
@@ -805,6 +632,50 @@ function canalBadgeColor(canal) {
           </div>
 
         </div>
+      </div>
+    </div>
+    <!-- Versement : l'argent part sur un compte ColLyc, on le déclare ici. -->
+    <div v-if="versementOuvert" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4" @click.self="fermerVersement()">
+      <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-xl w-full max-w-lg p-6">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="font-bold text-lg text-slate-900 dark:text-white flex items-center gap-2"><Landmark class="w-5 h-5 text-blue-500" /> Verser sur un compte ColLyc</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Les SMS sont crédités par notre équipe après vérification du versement.</p>
+          </div>
+          <button @click="fermerVersement" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X class="w-5 h-5" /></button>
+        </div>
+
+        <div v-if="comptesDepots.length" class="space-y-2 mb-5">
+          <div v-for="c in comptesDepots" :key="c.id" class="p-3 bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-xl">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">{{ c.label }}</p>
+            <p class="text-sm font-bold text-slate-900 dark:text-slate-200 break-all">{{ c.valeur }}</p>
+          </div>
+        </div>
+        <div v-else class="p-3 mb-5 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl text-xs text-amber-700 dark:text-amber-300">
+          Aucun compte de dépôt configuré : contactez ColLyc pour connaître le compte à utiliser.
+        </div>
+
+        <form @submit.prevent="soumettreDemandeCredit" class="space-y-4">
+          <div>
+            <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Montant versé (FCFA)</label>
+            <input v-model.number="formVersement.montant_fcfa" type="number" min="100" step="100" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
+            <p v-if="configSms.prix_unitaire_fcfa > 0" class="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+              ≈ {{ nombreSms }} SMS au tarif de {{ configSms.prix_unitaire_fcfa }} FCFA.
+            </p>
+          </div>
+          <div>
+            <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1">Référence du versement (facultatif)</label>
+            <input v-model="formVersement.reference_versement" maxlength="60" placeholder="Ex : identifiant de la transaction Orange Money" class="block w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm dark:text-white">
+          </div>
+          <div class="flex justify-end gap-3">
+            <button type="button" @click="fermerVersement" class="rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 px-5 py-2.5 text-sm font-bold">Annuler</button>
+            <button type="submit" :disabled="enCoursVersement || formVersement.montant_fcfa < 100" class="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 text-sm font-bold disabled:opacity-50 transition-all">
+              <Loader2 v-if="enCoursVersement" class="w-4 h-4 animate-spin" />
+              <Send v-else class="w-4 h-4" />
+              Déclarer le versement
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>

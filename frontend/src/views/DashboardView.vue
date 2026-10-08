@@ -5,7 +5,7 @@ import { api } from '../services/api.js'
 import { useAuth } from '../stores/auth.js'
 import { useAnimatedNumber } from '../composables/useAnimatedNumber.js'
 import {
-  Calendar, Users, School, TrendingUp, PenTool, Brain, Activity, Sparkles,
+  Calendar, Users, School, TrendingUp, PenTool, Brain, Activity, Sparkles, Wallet,
 } from '@lucide/vue'
 
 const { state } = useAuth()
@@ -15,12 +15,17 @@ const isProf = computed(() => {
 })
 
 const stats = ref({ classes: 0, eleves: 0, notes: 0, annee: '—', trimestreActif: '—', taux_reussite: null, moy_generale: null })
+const scolarite = ref(null)
 const chargement = ref(true)
 const erreur = ref('')
 
 function asNombre (v) {
   const n = Number(v)
   return Number.isFinite(n) ? n : null
+}
+
+function fmtFcfa (n) {
+  return (Number(n) || 0).toLocaleString('fr-FR')
 }
 
 const nbClasses = useAnimatedNumber(computed(() => Number(stats.value.classes) || 0))
@@ -65,6 +70,30 @@ const graphSeriesOptions = ref({
 })
 const graphSeriesSeries = ref([])
 
+const graphGenreOptions = {
+  chart: { type: 'donut', fontFamily: 'Inter, sans-serif' },
+  labels: ['Garçons', 'Filles'],
+  colors: ['#3b82f6', '#ec4899'],
+  legend: { position: 'bottom', fontSize: '12px' },
+  plotOptions: { pie: { donut: { size: '70%', labels: { show: true, total: { show: true, label: 'Élèves', color: '#64748b', fontSize: '13px' } } } } },
+  dataLabels: { enabled: false },
+  stroke: { width: 0 },
+}
+const graphGenreSeries = ref([0, 0])
+
+const graphEffectifsOptions = ref({
+  chart: { type: 'bar', toolbar: { show: false }, fontFamily: 'Inter, sans-serif' },
+  colors: ['#0ea5e9'],
+  plotOptions: { bar: { borderRadius: 6, columnWidth: '55%' } },
+  xaxis: { categories: [], labels: { style: { colors: '#94a3b8', fontSize: '11px' } } },
+  yaxis: { labels: { style: { colors: '#94a3b8', fontSize: '11px' } }, min: 0 },
+  grid: { borderColor: '#f1f5f9', strokeDashArray: 4 },
+  legend: { show: false },
+  dataLabels: { enabled: false },
+  tooltip: { theme: 'light' },
+})
+const graphEffectifsSeries = ref([])
+
 const alertesIA = ref([])
 const predictionsBEPC = ref([])
 
@@ -106,7 +135,14 @@ async function charger() {
     if (labels.length) {
       graphSeriesOptions.value = { ...graphSeriesOptions.value, xaxis: { ...graphSeriesOptions.value.xaxis, categories: labels } }
     }
+    graphGenreSeries.value = rep.data?.graphGenreSeries ?? rep.graphGenreSeries ?? [0, 0]
+    graphEffectifsSeries.value = rep.data?.graphEffectifsSeries ?? rep.graphEffectifsSeries ?? []
+    const labelsEff = rep.data?.labelsEffectifs ?? rep.labelsEffectifs ?? []
+    if (labelsEff.length) {
+      graphEffectifsOptions.value = { ...graphEffectifsOptions.value, xaxis: { ...graphEffectifsOptions.value.xaxis, categories: labelsEff } }
+    }
     alertesIA.value = rep.data?.alertesIA ?? rep.alertesIA ?? []
+    scolarite.value = rep.data?.scolarite ?? rep.scolarite ?? null
     predictionsBEPC.value = rep.data?.predictionsBEPC ?? rep.predictionsBEPC ?? []
   } catch (e) {
     erreur.value = e.message
@@ -218,6 +254,58 @@ function reconnecter() {
         <div class="mt-2 text-xs text-violet-100/80">Moy. générale : <strong class="text-white">{{ stats.moy_generale ?? '—' }}/20</strong></div>
       </motion.div>
     </div>
+
+    <!-- Recouvrement de la scolarité -->
+    <motion.div
+      :initial="{ opacity: 0, y: 24 }" :animate="{ opacity: 1, y: 0 }" :transition="{ type: 'spring', stiffness: 120, damping: 18, delay: 0.23 }"
+      class="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm"
+    >
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+        <div class="flex items-center gap-3.5">
+          <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-600/25">
+            <Wallet class="w-5 h-5" />
+          </div>
+          <div>
+            <h2 class="font-bold text-slate-900 dark:text-white text-base">Recouvrement de la scolarité</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Frais de l'année en cours — impayés compris</p>
+          </div>
+        </div>
+        <span class="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-100/80 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-500/20 px-3 py-1.5 rounded-full">
+          {{ scolarite.eleves_impayes }} élève(s) en impayé
+        </span>
+      </div>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-4">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total attendu</div>
+          <div class="text-xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">{{ fmtFcfa(scolarite.total_attendu) }} <span class="text-xs font-bold text-slate-400">FCFA</span></div>
+        </div>
+        <div class="rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 p-4">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Total payé</div>
+          <div class="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-1 tabular-nums">{{ fmtFcfa(scolarite.total_paye) }} <span class="text-xs font-bold text-emerald-500">FCFA</span></div>
+        </div>
+        <div class="rounded-2xl bg-red-50 dark:bg-red-500/10 p-4">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">Reste à recouvrer</div>
+          <div class="text-xl font-black text-red-700 dark:text-red-300 mt-1 tabular-nums">{{ fmtFcfa(scolarite.total_restant) }} <span class="text-xs font-bold text-red-500">FCFA</span></div>
+        </div>
+        <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-4">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Élèves à jour</div>
+          <div class="text-xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">{{ scolarite.eleves - scolarite.eleves_impayes }} <span class="text-xs font-bold text-slate-400">/ {{ scolarite.eleves }}</span></div>
+        </div>
+      </div>
+      <div class="mt-5">
+        <div class="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">
+          <span>Taux de recouvrement</span>
+          <span>{{ scolarite.taux_recouvrement != null ? scolarite.taux_recouvrement + '%' : '—' }}</span>
+        </div>
+        <div class="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+          <div
+            class="h-full rounded-full transition-all duration-700"
+            :class="scolarite.taux_recouvrement == null ? 'bg-slate-300 dark:bg-slate-700' : scolarite.taux_recouvrement >= 90 ? 'bg-emerald-500' : scolarite.taux_recouvrement >= 70 ? 'bg-amber-500' : 'bg-red-500'"
+            :style="{ width: (scolarite.taux_recouvrement ?? 0) + '%' }"
+          ></div>
+        </div>
+      </div>
+    </motion.div>
 
     <!-- Radar IA -->
     <motion.div
@@ -352,6 +440,39 @@ function reconnecter() {
           <p class="text-[11px] text-violet-300/80 mt-1">Nécessite des classes de 3ème et des évaluations.</p>
         </div>
         <div class="pt-4 mt-4 border-t border-white/10 text-xs text-violet-300/80 font-medium">Moteur prédictif basé sur T1, T2 & devoirs blancs</div>
+      </motion.div>
+    </div>
+
+    <!-- Effectifs & genres -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <motion.div
+        :initial="{ opacity: 0, y: 24 }" :animate="{ opacity: 1, y: 0 }" :transition="{ type: 'spring', stiffness: 120, damping: 18, delay: 0.5 }"
+        class="lg:col-span-2 rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm"
+      >
+        <h2 class="font-bold text-slate-900 dark:text-white text-base">Effectif par classe</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 mb-4">Élèves inscrits (statut actif) de l'année en cours</p>
+        <div v-if="graphEffectifsSeries.length > 0 && graphEffectifsOptions.xaxis.categories.length > 0">
+          <apexchart type="bar" height="240" :options="graphEffectifsOptions" :series="graphEffectifsSeries" />
+        </div>
+        <div v-else class="h-60 flex flex-col items-center justify-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+          <Users class="w-8 h-8 text-slate-300 mb-2" />
+          <p class="text-sm font-semibold text-slate-600 dark:text-slate-300">Aucune inscription active</p>
+        </div>
+      </motion.div>
+
+      <motion.div
+        :initial="{ opacity: 0, y: 24 }" :animate="{ opacity: 1, y: 0 }" :transition="{ type: 'spring', stiffness: 120, damping: 18, delay: 0.55 }"
+        class="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm"
+      >
+        <h2 class="font-bold text-slate-900 dark:text-white text-base">Répartition par sexe</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 mb-4">Ensemble des élèves de l'établissement</p>
+        <div v-if="(graphGenreSeries[0] || 0) + (graphGenreSeries[1] || 0) > 0">
+          <apexchart type="donut" height="240" :options="graphGenreOptions" :series="graphGenreSeries" />
+        </div>
+        <div v-else class="h-60 flex flex-col items-center justify-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+          <Users class="w-8 h-8 text-slate-300 mb-2" />
+          <p class="text-sm font-semibold text-slate-600 dark:text-slate-300">Aucun élève enregistré</p>
+        </div>
       </motion.div>
     </div>
   </div>

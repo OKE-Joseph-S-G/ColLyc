@@ -14,6 +14,7 @@ const onglet = ref('import')
 
 const classes = ref([])
 const trimestres = ref([])
+const classeImport = ref('')
 const classeExport = ref('')
 const trimestreExport = ref('')
 const classeBordereau = ref(null)
@@ -113,6 +114,7 @@ async function importer() {
           matricule, nom, prenoms: prenoms || '', sexe: normaliserSexe(sexe),
           date_naissance: date_naissance || '', lieu_naissance: lieu_naissance || '',
           tuteur_nom: tuteur_nom || '', tuteur_telephone: tuteur_telephone || '',
+          ...(classeImport.value ? { classe_id: classeImport.value } : {}),
         })
         crees.push({ ligne: numLigne, nom: `${prenoms} ${nom}`.trim() })
       } catch (e) {
@@ -244,6 +246,16 @@ async function exporterExcel() {
 
     <!-- ===== IMPORT ===== -->
     <div v-if="onglet === 'import'" class="space-y-6">
+
+      <!-- Classe de destination -->
+      <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
+        <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">Classe de destination</label>
+        <select v-model="classeImport" class="block w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm dark:text-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none">
+          <option value="">Inscrire sans affecter de classe</option>
+          <option v-for="c in classes" :key="c.id" :value="c.id">{{ c.nom }}</option>
+        </select>
+        <p class="text-xs text-slate-400 dark:text-slate-500 mt-2">Les élèves importés seront inscrits directement dans cette classe pour l'année scolaire en cours.</p>
+      </div>
 
       <!-- Zone de dépôt -->
       <div

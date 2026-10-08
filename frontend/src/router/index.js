@@ -4,10 +4,23 @@ import { useAuth } from '../stores/auth.js'
 const routes = [
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { publique: true } },
   { path: '/register', name: 'register', component: () => import('../views/RegisterView.vue'), meta: { publique: true } },
+  { path: '/inscription-ecole', name: 'inscription-ecole', component: () => import('../views/InscriptionEcoleView.vue'), meta: { publique: true } },
+  { path: '/plateforme', name: 'plateforme', component: () => import('../views/PlateformeView.vue') },
+  { path: '/plateforme/statistiques', name: 'plateforme-statistiques', component: () => import('../views/PlateformeStatistiquesView.vue') },
+  { path: '/plateforme/abonnements', name: 'plateforme-abonnements', component: () => import('../views/PlateformeAbonnementsView.vue') },
+  { path: '/plateforme/sms', name: 'plateforme-sms', component: () => import('../views/PlateformeSmsView.vue') },
+  { path: '/plateforme/essais', name: 'plateforme-essais', component: () => import('../views/PlateformeEssaisView.vue') },
+  { path: '/plateforme/journal', name: 'plateforme-journal', component: () => import('../views/PlateformeJournalView.vue') },
+  { path: '/plateforme/comptes', name: 'plateforme-comptes', component: () => import('../views/PlateformeComptesView.vue') },
+  { path: '/plateforme/support', name: 'plateforme-support', component: () => import('../views/PlateformeSupportView.vue') },
   { path: '/changer-mot-de-passe', name: 'changer-mot-de-passe', component: () => import('../views/ChangerMotDePasseView.vue') },
   { path: '/espace', name: 'espace', component: () => import('../views/EspaceParentView.vue') },
   { path: '/espace-prof', name: 'espace-prof', component: () => import('../views/EspaceProfView.vue') },
+  { path: '/espace-prof/cours', name: 'espace-prof-cours', component: () => import('../views/ProfCoursView.vue') },
+  { path: '/calendrier', name: 'calendrier', component: () => import('../views/CalendrierScolaireView.vue') },
+  { path: '/emploi-du-temps', name: 'emploi-du-temps', component: () => import('../views/EmploiDuTempsView.vue') },
   { path: '/', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
+  { path: '/dashboard', redirect: '/' },
   { path: '/eleves', name: 'eleves', component: () => import('../views/ElevesView.vue') },
   { path: '/enseignants', name: 'enseignants', component: () => import('../views/EnseignantsView.vue') },
   { path: '/classes', name: 'classes', component: () => import('../views/ClassesView.vue') },
@@ -21,6 +34,10 @@ const routes = [
   { path: '/communication', name: 'communication', component: () => import('../views/CommunicationView.vue') },
   { path: '/profil', name: 'profil', component: () => import('../views/ProfilView.vue') },
   { path: '/orchestrateur', name: 'orchestrateur', component: () => import('../views/OrchestrateurView.vue') },
+  { path: '/etablissement', name: 'etablissement', component: () => import('../views/EtablissementView.vue') },
+  { path: '/comptes-ecole', name: 'comptes-ecole', component: () => import('../views/ComptesEcoleView.vue') },
+  { path: '/validation-notes', name: 'validation-notes', component: () => import('../views/ValidationNotesView.vue') },
+  { path: '/support', name: 'support', component: () => import('../views/SupportView.vue') },
 ]
 
 export const router = createRouter({
@@ -29,7 +46,7 @@ export const router = createRouter({
 })
 
 router.beforeEach((vers) => {
-  const { state, connecte, accueil, estParent } = useAuth()
+  const { state, connecte, accueil, estParent, estPlateforme } = useAuth()
 
   if (!vers.meta.publique && !connecte()) return { name: 'login' }
 
@@ -42,6 +59,14 @@ router.beforeEach((vers) => {
   }
 
   if (vers.name === 'login' && connecte()) return accueil()
+
+  // L'administration plateforme ne voit que sa console : tout écran scolaire
+  // lui renverrait un 403 de l'API, autant ne pas l'y laisser arriver.
+  if (estPlateforme() && vers.meta.publique !== true && !vers.path.startsWith('/plateforme') && vers.name !== 'profil' && vers.name !== 'changer-mot-de-passe') {
+    return { name: 'plateforme' }
+  }
+
+  if (!estPlateforme() && vers.path.startsWith('/plateforme')) return accueil()
 
   if (estParent() && vers.name !== 'espace' && vers.name !== 'profil' && vers.name !== 'changer-mot-de-passe') {
     return { name: 'espace' }

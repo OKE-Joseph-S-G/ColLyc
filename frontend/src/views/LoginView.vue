@@ -3,7 +3,9 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion-v'
 import { useAuth } from '../stores/auth.js'
-import { Mail, Lock, Loader2, ArrowRight, School, ShieldCheck, TrendingUp, AlertTriangle } from '@lucide/vue'
+import { api } from '../services/api.js'
+import UiModal from '../components/ui/UiModal.vue'
+import { Mail, Lock, Loader2, ArrowRight, School, ShieldCheck, TrendingUp, AlertTriangle, KeyRound, CheckCircle2 } from '@lucide/vue'
 
 const { login, accueil } = useAuth()
 const router = useRouter()
@@ -13,6 +15,82 @@ const password = ref('')
 const erreur = ref('')
 const chargement = ref(false)
 const secousse = ref(0)
+
+// Réinitialisation du mot de passe par code (demande → code → succès).
+const oubliOuvert = ref(false)
+const etapeOubli = ref('demande')
+const oubliIdentifiant = ref('')
+const oubliCode = ref('')
+const nouveauMdp = ref('')
+const confirmationMdp = ref('')
+const oubliEnCours = ref(false)
+const msgOubli = ref('')
+const erreurOubli = ref('')
+
+function ouvrirOubli () {
+  oubliIdentifiant.value = identifiant.value || ''
+  oubliCode.value = ''
+  nouveauMdp.value = ''
+  confirmationMdp.value = ''
+  msgOubli.value = ''
+  erreurOubli.value = ''
+  etapeOubli.value = 'demande'
+  oubliOuvert.value = true
+}
+
+function fermerOubli () {
+  if (oubliEnCours.value) return
+  oubliOuvert.value = false
+}
+
+async function demanderCode () {
+  if (!oubliIdentifiant.value.trim()) {
+    erreurOubli.value = 'Entrez l\'email ou le numéro de téléphone de votre compte.'
+    return
+  }
+  oubliEnCours.value = true
+  erreurOubli.value = ''
+  try {
+    const rep = await api.post('/auth/oubli-mdp', { identifiant: oubliIdentifiant.value.trim() })
+    msgOubli.value = rep.message ?? 'Un code vous a été envoyé si un compte correspond.'
+    etapeOubli.value = 'code'
+  } catch (e) {
+    erreurOubli.value = e.message
+  } finally {
+    oubliEnCours.value = false
+  }
+}
+
+async function reinitialiser () {
+  if (!/^\d{6}$/.test(oubliCode.value)) {
+    erreurOubli.value = 'Le code comporte 6 chiffres.'
+    return
+  }
+  if (nouveauMdp.value.length < 8) {
+    erreurOubli.value = 'Le nouveau mot de passe doit contenir au moins 8 caractères.'
+    return
+  }
+  if (nouveauMdp.value !== confirmationMdp.value) {
+    erreurOubli.value = 'Les deux mots de passe ne correspondent pas.'
+    return
+  }
+  oubliEnCours.value = true
+  erreurOubli.value = ''
+  try {
+    const rep = await api.post('/auth/reinitialiser-mot-de-passe', {
+      identifiant: oubliIdentifiant.value.trim(),
+      code: oubliCode.value,
+      nouveau_mot_de_passe: nouveauMdp.value,
+      nouveau_mot_de_passe_confirmation: confirmationMdp.value,
+    })
+    msgOubli.value = rep.message ?? 'Mot de passe réinitialisé.'
+    etapeOubli.value = 'succes'
+  } catch (e) {
+    erreurOubli.value = e.message
+  } finally {
+    oubliEnCours.value = false
+  }
+}
 
 const profsDemo = [
   'emile.tchabi@collyc.bj',
@@ -166,7 +244,7 @@ onMounted(() => window.addEventListener('mousemove', surSouris, { passive: true 
             <motion.div :initial="{ opacity: 0, x: -20 }" :animate="{ opacity: 1, x: 0 }" :transition="{ delay: 0.62 }">
               <div class="flex items-center justify-between mb-2">
                 <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider">Mot de passe</label>
-                <a href="#" class="text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors">Mot de passe oublié ?</a>
+                <a href="#mot-de-passe-oublie" @click.prevent="ouvrirOubli" class="text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors">Mot de passe oublié ?</a>
               </div>
               <div class="relative group">
                 <Lock class="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 group-focus-within:text-emerald-400 transition-colors" />
@@ -217,8 +295,13 @@ onMounted(() => window.addEventListener('mousemove', surSouris, { passive: true 
             :initial="{ opacity: 0 }" :animate="{ opacity: 1 }" :transition="{ delay: 0.9 }"
             class="mt-7 text-center text-xs text-slate-500"
           >
-            Compte de démonstration — <span class="font-bold text-slate-300">admin@collyc.bj / parent@collyc.bj</span> (mot de passe : password)
+            Compte de démonstration — <span class="font-bold text-slate-300">admin@collyc.bj / parentXXXX@collyc.bj</span> (mot de passe : password)
           </motion.div>
+
+          <p class="mt-4 text-center text-sm text-slate-400">
+            Vous dirigez une école ?
+            <RouterLink to="/inscription-ecole" class="font-bold text-emerald-400 hover:text-emerald-300 hover:underline transition-all">Inscrire votre établissement</RouterLink>
+          </p>
 
           <details class="mt-3 rounded-xl bg-slate-900/40 border border-slate-700/60 p-3">
             <summary class="text-[11px] font-bold text-slate-300 cursor-pointer select-none">
@@ -231,5 +314,111 @@ onMounted(() => window.addEventListener('mousemove', surSouris, { passive: true 
         </div>
       </div>
     </motion.div>
+
+    <!-- Modale « Mot de passe oublié » : demande du code puis réinitialisation -->
+    <UiModal :ouvert="oubliOuvert" @fermer="fermerOubli" titre="Mot de passe oublié" sous_titre="Réinitialisation par code de sécurité">
+      <template v-if="etapeOubli === 'demande'">
+        <p class="text-sm text-slate-600 dark:text-slate-300 mb-4 leading-relaxed">
+          Entrez l'email ou le téléphone de votre compte : un code à 6 chiffres vous sera envoyé. Il expire après 15 minutes.
+        </p>
+        <label class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide mb-2">Email ou téléphone</label>
+        <input
+          v-model="oubliIdentifiant"
+          type="text"
+          @keyup.enter="demanderCode"
+          class="block w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/20 transition-all"
+          placeholder="ex : admin@collyc.bj ou 01 97 03 33 33"
+        >
+      </template>
+
+      <template v-else-if="etapeOubli === 'code'">
+        <p class="text-sm text-slate-600 dark:text-slate-300 mb-4 leading-relaxed">{{ msgOubli }}</p>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide mb-2">Code à 6 chiffres</label>
+            <input
+              v-model="oubliCode"
+              type="text"
+              inputmode="numeric"
+              maxlength="6"
+              class="block w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm tracking-[0.5em] font-bold text-center focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/20 transition-all"
+              placeholder="••••••"
+            >
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide mb-2">Nouveau mot de passe</label>
+            <input
+              v-model="nouveauMdp"
+              type="password"
+              class="block w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/20 transition-all"
+              placeholder="8 caractères minimum"
+            >
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide mb-2">Confirmer le mot de passe</label>
+            <input
+              v-model="confirmationMdp"
+              type="password"
+              @keyup.enter="reinitialiser"
+              class="block w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/20 transition-all"
+              placeholder="Retapez le mot de passe"
+            >
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="text-center py-6">
+          <div class="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-4">
+            <CheckCircle2 class="w-8 h-8" />
+          </div>
+          <p class="text-slate-600 dark:text-slate-300 font-semibold">Mot de passe réinitialisé.</p>
+          <p class="text-xs text-slate-400 dark:text-slate-500 mt-1">Connectez-vous avec votre nouveau mot de passe.</p>
+        </div>
+      </template>
+
+      <div v-if="erreurOubli" class="mt-4 flex items-start gap-2 p-3 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 text-red-600 dark:text-red-400 text-sm">
+        <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+        <span>{{ erreurOubli }}</span>
+      </div>
+
+      <template #pied>
+        <button
+          v-if="etapeOubli !== 'succes'"
+          @click="fermerOubli"
+          :disabled="oubliEnCours"
+          class="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 px-5 py-2.5 text-sm font-bold disabled:opacity-50 transition-all"
+        >
+          Annuler
+        </button>
+        <button
+          v-if="etapeOubli === 'demande'"
+          @click="demanderCode"
+          :disabled="oubliEnCours"
+          class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 text-sm font-bold shadow-sm disabled:opacity-50 transition-all"
+        >
+          <Loader2 v-if="oubliEnCours" class="w-4 h-4 animate-spin" />
+          <KeyRound v-else class="w-4 h-4" />
+          Envoyer le code
+        </button>
+        <button
+          v-if="etapeOubli === 'code'"
+          @click="reinitialiser"
+          :disabled="oubliEnCours"
+          class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 text-sm font-bold shadow-sm disabled:opacity-50 transition-all"
+        >
+          <Loader2 v-if="oubliEnCours" class="w-4 h-4 animate-spin" />
+          <Lock v-else class="w-4 h-4" />
+          Réinitialiser
+        </button>
+        <button
+          v-if="etapeOubli === 'succes'"
+          @click="fermerOubli"
+          class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 text-sm font-bold shadow-sm transition-all"
+        >
+          Se connecter
+        </button>
+      </template>
+    </UiModal>
   </div>
 </template>

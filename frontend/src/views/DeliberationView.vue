@@ -1,8 +1,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { GraduationCap, CheckCircle, RotateCcw, ChevronDown, Loader2, Download, Info } from '@lucide/vue'
-import { api } from '../services/api.js'
-import { toastInfo, toastErreur } from '../stores/toasts.js'
+import { api, telechargerCsv } from '../services/api.js'
+import { toastInfo, toastSucces, toastErreur } from '../stores/toasts.js'
 
 const classeId = ref('')
 const trimestreId = ref('')
@@ -12,8 +12,8 @@ const delibere = ref(false)
 const classes = ref([])
 const trimestres = ref([])
 const eleves = ref([])
-const comptes = ref({ admis: 0, conseil: 0, redouble: 0, total: 0 })
-const seuils = ref({ admis: 10, jury: 8 })
+const comptes = ref({ admis: 0, redouble: 0, reoriente: 0, total: 0 })
+const seuils = ref({ admis: 10, redouble: 6.5 })
 
 onMounted(async () => {
   try {
@@ -41,7 +41,7 @@ async function chargerDeliberation() {
       rang: e.rang,
       decision: e.decision,
     }))
-    comptes.value = res.comptes ?? { admis: 0, conseil: 0, redouble: 0, total: 0 }
+    comptes.value = res.comptes ?? { admis: 0, redouble: 0, reoriente: 0, total: 0 }
     if (res.seuils) seuils.value = res.seuils
     delibere.value = true
   } catch (e) {
@@ -59,6 +59,30 @@ function valider() {
   toastInfo('Aperçu uniquement. L\'enregistrement officiel se fera via la vue Classements.')
 }
 
+function exporterPV() {
+  if (!delibere.value || !eleves.value.length) {
+    toastErreur('Lancez d\'abord la délibération de la classe.')
+    return
+  }
+
+  const classe = classes.value.find((c) => String(c.id) === String(classeId.value))?.nom ?? 'classe'
+  const trimestre = trimestres.value.find((t) => String(t.id) === String(trimestreId.value))?.numero ?? ''
+  const nomFichier = `pv-deliberation-${classe}-tr${trimestre}.csv`
+    .replace(/[^\w\-]+/g, '-')
+    .toLowerCase()
+
+  const lignes = eleves.value.map((e) => [
+    e.rang ?? '',
+    `${e.nom} ${e.prenoms}`.trim(),
+    e.matricule,
+    Number(e.moyenne_generale).toFixed(2),
+    afficherDecision(e.decision),
+  ])
+
+  telechargerCsv(nomFichier, ['Rang', 'Élève', 'Matricule', 'Moy. Générale', 'Décision'], lignes)
+  toastSucces('PV de délibération exporté au format CSV.')
+}
+
 const classeLabel = computed(() => {
   const c = classes.value.find(c => c.id == classeId.value)
   return c ? `${c.nom}${c.effectif ? ' (' + c.effectif + ' élèves)' : ''}` : ''
@@ -70,16 +94,16 @@ const trimestreLabel = computed(() => {
 })
 
 const afficherDecision = (d) => {
-  if (d === 'conseil') return 'Conseil'
   if (d === 'admis') return 'Admis'
   if (d === 'redouble') return 'Redouble'
+  if (d === 'reoriente') return 'Réorienté'
   return d
 }
 
 function decisionStyle(d) {
   if (d === 'admis') return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/25'
   if (d === 'redouble') return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/25'
-  return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/25'
+  return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/25'
 }
 
 function moyenneColor(v) {
@@ -125,9 +149,9 @@ function moyenneColor(v) {
           <div class="text-3xl font-black text-emerald-600 dark:text-emerald-400">{{ comptes.admis }}</div>
           <div class="text-sm font-medium text-emerald-700 dark:text-emerald-300 mt-1">Admis</div>
         </div>
-        <div class="bg-blue-50 dark:bg-blue-500/15 border border-blue-100 dark:border-blue-500/25 rounded-2xl p-4 text-center">
-          <div class="text-3xl font-black text-blue-600 dark:text-blue-400">{{ comptes.conseil }}</div>
-          <div class="text-sm font-medium text-blue-700 dark:text-blue-300 mt-1">Conseil</div>
+        <div class="bg-red-50 dark:bg-red-500/15 border border-red-100 dark:border-red-500/25 rounded-2xl p-4 text-center">
+          <div class="text-3xl font-black text-red-600 dark:text-red-400">{{ comptes.reoriente }}</div>
+          <div class="text-sm font-medium text-red-700 dark:text-red-300 mt-1">Réorientés</div>
         </div>
         <div class="bg-amber-50 dark:bg-amber-500/15 border border-amber-100 dark:border-amber-500/25 rounded-2xl p-4 text-center">
           <div class="text-3xl font-black text-amber-600 dark:text-amber-400">{{ comptes.redouble }}</div>
@@ -141,7 +165,7 @@ function moyenneColor(v) {
             <h2 class="font-bold text-slate-900 dark:text-white">Résultats — {{ classeLabel }} — {{ trimestreLabel }}</h2>
             <p class="text-xs text-slate-400 dark:text-slate-500 mt-0.5">Cliquez sur la décision pour la modifier localement (proposition modifiable).</p>
           </div>
-          <button class="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
+          <button @click="exporterPV" class="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200">
             <Download class="w-3.5 h-3.5" /> PV de délibération
           </button>
         </div>
@@ -174,7 +198,7 @@ function moyenneColor(v) {
                 <td class="px-4 py-3">
                   <div class="flex items-center justify-center gap-1">
                     <button @click="setDecision(eleve, 'admis')" title="Admis" class="p-1.5 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-500/15 transition-colors" :class="eleve.decision === 'admis' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-300 dark:text-slate-600'"><CheckCircle class="w-5 h-5" /></button>
-                    <button @click="setDecision(eleve, 'conseil')" title="Conseil" class="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-500/15 transition-colors text-xs font-bold" :class="eleve.decision === 'conseil' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-300 dark:text-slate-600'">J</button>
+                    <button @click="setDecision(eleve, 'reoriente')" title="Réorienté" class="p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-500/15 transition-colors text-xs font-bold" :class="eleve.decision === 'reoriente' ? 'text-red-600 dark:text-red-400' : 'text-slate-300 dark:text-slate-600'">Ré</button>
                     <button @click="setDecision(eleve, 'redouble')" title="Redouble" class="p-1.5 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-500/15 transition-colors" :class="eleve.decision === 'redouble' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-300 dark:text-slate-600'"><RotateCcw class="w-4 h-4" /></button>
                   </div>
                 </td>

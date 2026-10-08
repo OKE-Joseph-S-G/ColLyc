@@ -11,10 +11,12 @@ import {
   UploadCloud, GraduationCap, Send, Settings, Sun, Moon,
   School as SchoolLogo, Sparkles, Wallet,
   Info, AlertTriangle, XCircle, CheckCircle2, CheckCheck,
-  ClipboardList, UserCheck,
+  ClipboardList, UserCheck, UserPlus, CalendarDays, ListChecks, CalendarClock,
+  Building2, BarChart3, CreditCard, Clock, History, UserCog, LifeBuoy,
+  ClipboardCheck, MessageSquare,
 } from '@lucide/vue'
 
-const { state, logout, connecte } = useAuth()
+const { state, logout, connecte, estPlateforme } = useAuth()
 const route = useRoute()
 
 const sidebarOpen = ref(false)
@@ -40,12 +42,18 @@ onMounted(() => {
   document.documentElement.classList.toggle('dark', isDark.value)
 
   rafraichissementNotifs = setInterval(async () => {
+    // La plateforme reçoit aussi des notifications (demandes de réabonnement,
+    // tickets) : sa cloche doit battre comme celle des écoles.
     if (!connecte() || notifOuvert.value) return
     try {
       const compte = await api.get('/notifications/non-lues')
       notifNonLues.value = compte.nombre ?? 0
     } catch { /* silencieux */ }
   }, 30000)
+
+  // Compter les non lues dès l'ouverture : la cloche ne doit pas afficher 0
+  // pendant les trente premières secondes.
+  if (connecte()) chargerNotifications()
 })
 
 onBeforeUnmount(() => {
@@ -92,20 +100,76 @@ async function toutMarquerLu () {
   } catch { /* silencieux */ }
 }
 
+const iconesNotifications = {
+  bell: Bell,
+  'file-text': FileText,
+  'user-plus': UserPlus,
+  'user-check': UserCheck,
+}
+
+const typesNotifications = {
+  succes: 'succes',
+  success: 'succes',
+  alerte: 'alerte',
+  warning: 'alerte',
+  danger: 'danger',
+  error: 'danger',
+  info: 'info',
+}
+
 function styleNotification (n) {
   const styles = {
     succes: { classes: 'bg-emerald-100 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', icone: CheckCircle2 },
     alerte: { classes: 'bg-amber-100 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400', icone: AlertTriangle },
     danger: { classes: 'bg-red-100 dark:bg-red-500/10 text-red-600 dark:text-red-400', icone: XCircle },
   }
-  return styles[n.type] ?? { classes: 'bg-blue-100 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400', icone: Info }
+
+  const style = styles[typesNotifications[n.type] ?? 'info']
+    ?? { classes: 'bg-blue-100 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400', icone: Info }
+
+  return { ...style, icone: iconesNotifications[n.icone] ?? style.icone }
 }
 
 const estEnseignant = computed(() => state.user?.role === 'enseignant')
 
+// État d'abonnement transmis à la connexion. Une école bloquée doit comprendre
+// pourquoi elle ne peut plus saisir : un 403 sur chaque bouton, sans explication
+// à l'écran, se traduit en appels au support plutôt qu'en règlements.
+const abonnement = computed(() => state.user?.abonnement ?? null)
+
+// Raison d'un accès en lecture seule : blocage, suspension ou essai terminé.
+// Le message vient du serveur, c'est lui qui connaît la raison exacte.
+const raisonRestriction = computed(() => abonnement.value?.raison ?? null)
+
+// Plafond atteint : l'école peut encore travailler, mais plus inscrire d'élève.
+// distinct de la restriction, et moins grave : celui-là se débloule en changeant
+// de plan.
+const plafondAtteint = computed(() => {
+  const a = abonnement.value
+
+  return Boolean(a?.acces_ecriture) && a?.places_restantes === 0
+})
+
 const liens = computed(() => {
-  const role = (state.user?.role_libelle ?? '').toLowerCase()
-  const estParent = role.includes('parent') || role.includes('eleve')
+  // role_libelle est accentué ("Élève") : on compare le rôle canonique du store.
+  const role = state.user?.role ?? ''
+  const estParent = role === 'parent' || role === 'eleve'
+
+  // L'administration ColLyc n'a aucun menu scolaire : ses seuls écrans portent
+  // sur la flotte d'établissements.
+  if (role === 'super_admin') {
+    return [
+      { vers: '/plateforme', label: 'Pilotage de la flotte', icone: LayoutDashboard },
+      { vers: '/plateforme/statistiques', label: 'Statistiques & croissance', icone: BarChart3 },
+      { vers: '/plateforme/abonnements', label: 'Abonnements & facturation', icone: CreditCard },
+      { vers: '/plateforme/sms', label: 'Crédits SMS', icone: MessageSquare },
+      { vers: '/plateforme/essais', label: 'Essais & relances', icone: Clock },
+      { vers: '/plateforme/comptes', label: 'Comptes plateforme', icone: UserCog },
+      { vers: '/plateforme/support', label: 'Support & tickets', icone: LifeBuoy },
+      { vers: '/plateforme/journal', label: "Journal d'audit", icone: History },
+      { vers: '/profil', label: 'Mon profil', icone: Settings },
+    ]
+  }
 
   if (estParent) {
     return [
@@ -126,6 +190,7 @@ const liens = computed(() => {
     base.push(
       { vers: '/eleves', label: 'Élèves', icone: Users },
       { vers: '/classes', label: 'Classes', icone: School },
+      { vers: '/espace-prof/cours', label: 'Appel & cahier', icone: ListChecks },
       { vers: '/notes', label: 'Saisie des notes', icone: PenTool },
       { vers: '/fiche-de-notes', label: 'Ma fiche de notes', icone: ClipboardList },
       { vers: '/classements', label: 'Classements', icone: Trophy },
@@ -137,13 +202,26 @@ const liens = computed(() => {
       { vers: '/notes', label: 'Saisie des notes', icone: PenTool },
       { vers: '/bulletins', label: 'Bulletins', icone: FileText },
       { vers: '/classements', label: 'Classements', icone: Trophy },
+      { vers: '/calendrier', label: 'Calendrier scolaire', icone: CalendarDays },
+      { vers: '/emploi-du-temps', label: 'Emploi du temps', icone: CalendarClock },
       { separateur: true, label: 'Gestion' },
       { vers: '/enseignants', label: 'Enseignants', icone: UserCheck },
+      // Créer un censeur relève de la direction seule : c'est le compte qui
+      // valide les notes saisies par les profs.
+      ...(role === 'directeur' ? [{ vers: '/comptes-ecole', label: 'Comptes de l\'école', icone: UserCog }] : []),
+      { vers: '/etablissement', label: 'Établissement', icone: Building2 },
       { vers: '/orchestrateur', label: 'Orchestrateur', icone: Settings },
       { vers: '/import', label: 'Import / Export', icone: UploadCloud },
       { vers: '/scolarite', label: 'Scolarité', icone: Wallet },
+      // Les hausses > +2 points dorment ici tant que personne ne les tranche :
+      // sans cet écran, les notes validées par les profs n'entrent jamais
+      // dans les bulletins.
+      ...(role === 'directeur' || role === 'censeur'
+        ? [{ vers: '/validation-notes', label: 'Notes à valider', icone: ClipboardCheck }]
+        : []),
       { vers: '/deliberation', label: 'Délibération', icone: GraduationCap },
       { vers: '/communication', label: 'Communication', icone: Send },
+      { vers: '/support', label: 'Support', icone: LifeBuoy },
     )
   }
   return base
@@ -234,10 +312,17 @@ async function seDeconnecter () {
         </LayoutGroup>
 
         <!-- Bonus tableau d'honneur miniature -->
-        <div class="mx-4 mb-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-600/15 to-teal-600/10 p-4">
+        <div v-if="state.user?.role !== 'super_admin'" class="mx-4 mb-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-600/15 to-teal-600/10 p-4">
           <div class="text-[10px] font-bold uppercase tracking-widest text-emerald-500/80 mb-1">Année scolaire</div>
           <div class="text-white font-bold text-sm">2025 — 2026</div>
           <div class="text-[11px] text-slate-400 mt-0.5">Trimestre 1 · En cours</div>
+        </div>
+
+        <!-- Repère de la console plateforme -->
+        <div v-else class="mx-4 mb-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-600/15 to-teal-600/10 p-4">
+          <div class="text-[10px] font-bold uppercase tracking-widest text-emerald-500/80 mb-1">Administration</div>
+          <div class="text-white font-bold text-sm">ColLyc Platform</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Pilotage des établissements</div>
         </div>
       </motion.aside>
 
@@ -425,6 +510,40 @@ async function seDeconnecter () {
             </div>
           </div>
         </header>
+
+        <!-- Bandeau d'abonnement -->
+        <div v-if="raisonRestriction || plafondAtteint" class="px-4 sm:px-6 lg:px-8 pt-4 shrink-0 space-y-2">
+          <div
+            v-if="raisonRestriction"
+            class="max-w-7xl mx-auto flex items-start gap-3 rounded-2xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-4 py-3"
+          >
+            <AlertTriangle class="w-5 h-5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+            <div class="min-w-0">
+              <p class="text-sm font-black text-red-800 dark:text-red-300">
+                {{ abonnement.statut_libelle }}
+              </p>
+              <p class="text-xs leading-relaxed text-red-700 dark:text-red-300/90 mt-0.5">
+                {{ raisonRestriction.message }}
+              </p>
+            </div>
+          </div>
+
+          <div
+            v-else
+            class="max-w-7xl mx-auto flex items-start gap-3 rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3"
+          >
+            <AlertTriangle class="w-5 h-5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div class="min-w-0">
+              <p class="text-sm font-black text-amber-900 dark:text-amber-300">
+                Plan {{ abonnement.plan_libelle }} : plafond de {{ abonnement.plafond_eleves }} élèves atteint
+              </p>
+              <p class="text-xs leading-relaxed text-amber-800 dark:text-amber-300/90 mt-0.5">
+                Vos {{ abonnement.eleves_actifs }} élèves sont enregistrés. La saisie reste possible,
+                mais aucune inscription nouvelle n'est acceptée : contactez ColLyc pour changer de plan.
+              </p>
+            </div>
+          </div>
+        </div>
 
         <!-- Contenu avec transitions de page -->
         <main ref="mainZone" class="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8" @click="userMenuOpen = false; notifOuvert = false">

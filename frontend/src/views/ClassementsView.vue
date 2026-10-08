@@ -288,7 +288,7 @@ onMounted(async () => {
                   <span class="inline-block px-2.5 py-1 rounded-full text-xs font-black" :class="mentionBadge(eleve.mention)">{{ eleve.mention || '—' }}</span>
                 </td>
                 <td class="px-4 py-4 text-sm font-bold"
-                  :class="eleve.decision?.toLowerCase().includes('admis') ? 'text-emerald-600 dark:text-emerald-400' : eleve.decision?.toLowerCase().includes('jury') ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'">
+                  :class="eleve.decision?.toLowerCase().includes('admis') ? 'text-emerald-600 dark:text-emerald-400' : eleve.decision?.toLowerCase().includes('redoub') ? 'text-amber-600 dark:text-amber-400' : eleve.decision?.toLowerCase().includes('réorient') ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'">
                   {{ eleve.decision || 'En attente' }}
                 </td>
               </motion.tr>

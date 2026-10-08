@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, ref, computed } from 'vue'
 import { motion, AnimatePresence } from 'motion-v'
-import { api, ouvrirPdf } from '../services/api.js'
+import { api, ouvrirPdf, telechargerCsv } from '../services/api.js'
 import { toastErreur, toastSucces } from '../stores/toasts.js'
 import { Zap, FileDown, Eye, FileText, X, Loader2, BarChart2, TrendingUp, GraduationCap, Printer } from '@lucide/vue'
 import UiModal from '../components/ui/UiModal.vue'
@@ -37,7 +37,7 @@ function mentionColor (mention) {
 function decisionColor (d) {
   if (!d) return 'text-slate-500 dark:text-slate-400'
   if (d.toLowerCase().includes('admis')) return 'text-emerald-600 dark:text-emerald-400 font-bold'
-  if (d.toLowerCase().includes('jury')) return 'text-amber-600 dark:text-amber-400 font-bold'
+  if (d.toLowerCase().includes('redoub')) return 'text-amber-600 dark:text-amber-400 font-bold'
   return 'text-red-600 dark:text-red-400 font-bold'
 }
 
@@ -73,6 +73,46 @@ async function generer () {
 
 function telechargerPdf (id) {
   ouvrirPdf(id).catch((e) => toastErreur(e.message))
+}
+
+function exporterBilan () {
+  if (!bulletins.value.length) {
+    toastErreur('Générez d\'abord les bulletins de la classe avant d\'exporter le bilan.')
+    return
+  }
+
+  const label = (liste, id) => liste.value.find((x) => String(x.id) === String(id))?.nom?.trim()
+    ?? liste.value.find((x) => String(x.id) === String(id))?.libelle?.trim() ?? ''
+
+  const bases = ['Rang', 'Élève', 'Matricule']
+  const matieres = matieresUniques.value.map((m) => m.nom)
+  const extras = estSemestre2.value && avenirAnnuelle.value
+    ? ['Sem 1', 'Annuelle', 'Rang Ann', 'Décision Ann']
+    : []
+
+  const titre = [...bases, ...matieres, 'Moy', 'Mention', 'Décision', ...extras]
+
+  const lignes = bulletins.value.map((b) => [
+    b.rang ?? '',
+    `${b.eleve?.nom || ''} ${b.eleve?.prenoms || ''}`.trim(),
+    b.eleve?.matricule || b.inscription?.matricule || '',
+    ...matieresUniques.value.map((m) => getMoyMatiere(b, m.id)),
+    b.moyenne_generale ?? '',
+    b.mention ?? '',
+    b.decision ?? '',
+    ...(extras.length
+      ? [b.moyenne_semestre_precedent ?? '', b.moyenne_annuelle ?? '', b.rang_annuel ?? '', b.decision_annuelle ?? '']
+      : []),
+  ])
+
+  const classe = label(classes, classeId.value)
+  const trimestre = label(trimestres, trimestreId.value)
+  const nomFichier = `bilan-${classe || 'classe'}-${trimestre || 'trimestre'}.csv`
+    .replace(/[^\w\-]+/g, '-')
+    .toLowerCase()
+
+  telechargerCsv(nomFichier, titre, lignes)
+  toastSucces(`Bilan exporté pour ${classe || 'la classe'} — ${trimestre || ''}`.trim())
 }
 
 const matieresUniques = computed(() => {
@@ -197,7 +237,7 @@ onMounted(charger)
             <span class="text-xs font-bold text-amber-600 dark:text-amber-400">Générez d'abord le Semestre 1 pour la moyenne annuelle.</span>
           </div>
         </div>
-        <motion.button :while-tap="{ scale: 0.96 }"
+        <motion.button :while-tap="{ scale: 0.96 }" @click="exporterBilan"
           class="text-sm font-black text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 flex items-center gap-1.5">
           <FileDown class="w-4 h-4" /> Exporter le bilan
         </motion.button>

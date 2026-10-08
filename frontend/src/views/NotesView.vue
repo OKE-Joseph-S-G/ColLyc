@@ -8,6 +8,7 @@ import { useAuth } from '../stores/auth.js'
 import { toastSucces, toastErreur } from '../stores/toasts.js'
 import { Save, PenTool, Plus, Loader2, CheckCircle2, Calculator, School, ClipboardList, FileSpreadsheet, UploadCloud, Download } from '@lucide/vue'
 import UiModal from '../components/ui/UiModal.vue'
+import AlerteJourNonOuvre from '../components/AlerteJourNonOuvre.vue'
 
 const { state } = useAuth()
 const estEnseignant = computed(() => state.user?.role === 'enseignant')
@@ -46,6 +47,15 @@ const fichierInputRef = ref(null)
 const resultatsImport = ref(null)
 const importType = ref('interrogation')
 const importNumero = ref(1)
+
+const dateEvaluation = ref(new Date().toISOString().slice(0, 10))
+const rattrapage = ref(false)
+const etatJour = ref(null)
+
+function reporterEvaluation (date) {
+  dateEvaluation.value = date
+  rattrapage.value = false
+}
 
 async function chargerClasses () {
   classes.value = (await api.get('/classes')).data
@@ -227,7 +237,8 @@ async function enregistrer () {
         trimestre_id: trimestre.id,
         type: colonne.type,
         numero: colonne.numero,
-        date_evaluation: new Date().toISOString().slice(0, 10),
+        date_evaluation: dateEvaluation.value,
+        rattrapage: rattrapage.value,
       })
       const evaluationId = evaluationRes.data?.id ?? evaluationRes.id
 
@@ -286,7 +297,8 @@ async function soumettreImport () {
       trimestre_id: trimestre.id,
       type: importType.value,
       numero: importNumero.value,
-      date_evaluation: new Date().toISOString().slice(0, 10),
+      date_evaluation: dateEvaluation.value,
+      rattrapage: rattrapage.value,
       titre: 'Import CSV',
     })
     const evaluationId = evaluationRes.data?.id ?? evaluationRes.id
@@ -515,6 +527,30 @@ onMounted(async () => {
               </div>
             </div>
 
+            <div class="flex flex-wrap items-center gap-3 mb-4">
+              <div class="space-y-1">
+                <label for="import-date-evaluation" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Date de l'évaluation</label>
+                <input
+                  id="import-date-evaluation"
+                  v-model="dateEvaluation"
+                  type="date"
+                  class="block rounded-xl px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 dark:[color-scheme:dark]"
+                >
+              </div>
+
+              <label
+                v-if="etatJour?.autorise_rattrapage"
+                class="mt-5 inline-flex items-center gap-2 text-xs font-bold text-amber-700 dark:text-amber-400 cursor-pointer"
+              >
+                <input v-model="rattrapage" type="checkbox" class="w-4 h-4 rounded accent-amber-500">
+                Séance de rattrapage
+              </label>
+
+              <div class="flex-1"></div>
+            </div>
+
+            <AlerteJourNonOuvre :date="dateEvaluation" @report="reporterEvaluation" @jour="etatJour = $event" />
+
             <div class="flex justify-end">
               <motion.button @click="soumettreImport" :disabled="!fichierCsv || enCours" :while-tap="{ scale: 0.97 }"
                 class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-500 to-violet-600 hover:from-purple-600 hover:to-violet-700 text-white font-black text-xs shadow-lg shadow-purple-600/25 transition-all disabled:opacity-50 disabled:cursor-not-allowed">
@@ -589,20 +625,45 @@ onMounted(async () => {
           </table>
         </div>
 
-        <div class="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/40 dark:bg-slate-800/30">
-          <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 hidden sm:block flex items-center gap-1.5">
-            <CheckCircle2 class="w-3.5 h-3.5 text-emerald-500" /> Moy Gén = (Moy Int × 1 + Moy Dev × 2) ÷ 3
-          </p>
-          <motion.button
-            @click="enregistrer"
-            :disabled="enCours"
-            :while-hover="{ scale: 1.02 }" :while-tap="{ scale: 0.97 }"
-            class="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black text-sm shadow-lg shadow-emerald-600/25 transition-all disabled:opacity-60 ml-auto"
-          >
-            <Loader2 v-if="enCours" class="w-4 h-4 animate-spin" />
-            <Save v-else class="w-4 h-4" />
-            {{ enCours ? 'Enregistrement…' : 'Enregistrer les notes' }}
-          </motion.button>
+        <div class="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/30 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+            <div class="space-y-1">
+              <label for="note-date-evaluation" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Date de l'évaluation</label>
+              <input
+                id="note-date-evaluation"
+                v-model="dateEvaluation"
+                type="date"
+                class="block rounded-xl px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 dark:[color-scheme:dark]"
+              >
+            </div>
+
+            <label
+              v-if="etatJour?.autorise_rattrapage"
+              class="sm:mt-5 inline-flex items-center gap-2 text-xs font-bold text-amber-700 dark:text-amber-400 cursor-pointer"
+            >
+              <input v-model="rattrapage" type="checkbox" class="w-4 h-4 rounded accent-amber-500">
+              Séance de rattrapage
+            </label>
+
+            <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 hidden lg:block flex items-center gap-1.5 sm:mt-5 sm:ml-auto">
+              <CheckCircle2 class="w-3.5 h-3.5 text-emerald-500" /> Moy Gén = (Moy Int × 1 + Moy Dev × 2) ÷ 3
+            </p>
+          </div>
+
+          <AlerteJourNonOuvre :date="dateEvaluation" @report="reporterEvaluation" @jour="etatJour = $event" />
+
+          <div class="flex justify-end">
+            <motion.button
+              @click="enregistrer"
+              :disabled="enCours"
+              :while-hover="{ scale: 1.02 }" :while-tap="{ scale: 0.97 }"
+              class="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black text-sm shadow-lg shadow-emerald-600/25 transition-all disabled:opacity-60"
+            >
+              <Loader2 v-if="enCours" class="w-4 h-4 animate-spin" />
+              <Save v-else class="w-4 h-4" />
+              {{ enCours ? 'Enregistrement…' : 'Enregistrer les notes' }}
+            </motion.button>
+          </div>
         </div>
       </motion.div>
 

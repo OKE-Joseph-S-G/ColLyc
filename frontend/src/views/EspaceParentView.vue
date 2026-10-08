@@ -2,12 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { motion, AnimatePresence } from 'motion-v'
 import { api, ouvrirPdf, ouvrirPdfUrl } from '../services/api.js'
-import { toastErreur, toastSucces } from '../stores/toasts.js'
+import { toastErreur } from '../stores/toasts.js'
 import { useAuth } from '../stores/auth.js'
 import {
   Users, GraduationCap, FileText, Trophy, Loader2, ChevronDown,
   Download, Award, Medal, Crown, TrendingUp, BarChart2, School,
-  Wallet, Receipt, AlertTriangle, FileCheck, CreditCard,
+  Wallet, Receipt, AlertTriangle, FileCheck, Info, Store,
 } from '@lucide/vue'
 import UiModal from '../components/ui/UiModal.vue'
 
@@ -16,6 +16,7 @@ const { state } = useAuth()
 const enfants = ref([])
 const trimestres = ref([])
 const chargement = ref(false)
+const rattachement = ref(null)
 
 const enfantSelectionne = ref(null)
 const bulletinsEnfant = ref([])
@@ -32,10 +33,6 @@ const onglet = ref('bulletins')
 const fraisParEnfant = ref({})
 const alertesParEnfant = ref({})
 const recapParEnfant = ref({})
-const paiementModalOuvert = ref(false)
-const paiementEnCours = ref(false)
-const enfantPaiement = ref(null)
-const fraisSelectionne = ref('')
 
 const mentionColor = (mention) => {
   if (!mention) return 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -65,12 +62,21 @@ const topClasses = computed(() => palmares.value?.top_classes ?? [])
 const premiersClasses = computed(() => palmares.value?.premiers_classes ?? [])
 const premierEtablissement = computed(() => palmares.value?.premier_etablissement ?? null)
 
+/** Année renvoyée par l'école, jamais codée en dur : 2025-2026 expire. */
+const anneeScolaireVisible = computed(() => {
+  const situations = Object.values(fraisParEnfant.value)
+  return situations.find((s) => s?.annee_scolaire)?.annee_scolaire ?? null
+})
+
 async function charger () {
   chargement.value = true
   try {
-    const [e, t] = await Promise.all([api.get('/espace/enfants'), api.get('/trimestres')])
+    // `/auth/me` porte l'état de rattachement du compte : sans enfant lié, la
+    // page resterait vide sans jamais dire pourquoi ni quoi faire.
+    const [e, t, moi] = await Promise.all([api.get('/espace/enfants'), api.get('/trimestres'), api.get('/auth/me')])
     enfants.value = e.data ?? []
     trimestres.value = t.data ?? []
+    rattachement.value = moi.rattachement ?? null
     if (trimestres.value.length) trimestreIdPalmares.value = String(trimestres.value[0].id)
     await chargerPalmares()
     await Promise.all([chargerScolarite(), chargerAlertes(), chargerRecap()])
@@ -115,23 +121,6 @@ async function chargerScolarite () {
   }
 }
 
-function ouvrirPaiementModal (enfant) {
-  enfantPaiement.value = enfant
-  fraisSelectionne.value = ''
-  paiementModalOuvert.value = true
-}
-
-async function payerEnLigne () {
-  if (!enfantPaiement.value || !fraisSelectionne.value) return
-  paiementEnCours.value = true
-  try {
-    await api.post(`/espace/enfants/${enfantPaiement.value.id}/payer`, { frais_id: Number(fraisSelectionne.value) })
-    toastSucces('Paiement enregistré. Il sera validé par la direction.')
-    paiementModalOuvert.value = false
-    await chargerScolarite()
-  } catch (e) { toastErreur(e.message) } finally { paiementEnCours.value = false }
-}
-
 async function chargerAlertes () {
   for (const enfant of enfants.value) {
     try {
@@ -152,6 +141,27 @@ async function chargerRecap () {
 
 function telechargerRecapPdf (enfantId) {
   ouvrirPdfUrl(`/espace/enfants/${enfantId}/recap/pdf`)
+}
+
+// La route /paiements/{paiement}/recu attend l'ID d'un PAIEMENT, pas d'un frais.
+async function imprimerRecu (paiementId) {
+  try {
+    await ouvrirPdfUrl(`/paiements/${paiementId}/recu`)
+  } catch (e) {
+    toastErreur(e.message)
+  }
+}
+
+/** Dernier paiement réglé d'un frais, pour lequel un reçu existe. */
+function recuDeFrais (eleveId, frais) {
+  const paiements = fraisParEnfant.value?.[eleveId]?.paiements ?? []
+
+  return paiements.find((p) => p.statut === 'paye' && p.frais_id === frais.frais_id) ?? null
+}
+
+/** Seuls les versements encaissés par l'école apparaissent ici. */
+function paiementsRegles (eleveId) {
+  return (fraisParEnfant.value?.[eleveId]?.paiements ?? []).filter((p) => p.statut === 'paye')
 }
 
 function chargerOnglet () {
@@ -187,8 +197,8 @@ onMounted(charger)
             </p>
           </div>
         </div>
-        <div class="sm:ml-auto hidden sm:flex items-center gap-2 text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-500/10 border border-emerald-200/60 dark:border-emerald-500/20 rounded-full px-3 py-1.5">
-          <GraduationCap class="w-4 h-4" /> Année scolaire 2025 — 2026
+        <div v-if="anneeScolaireVisible" class="sm:ml-auto hidden sm:flex items-center gap-2 text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100/70 dark:bg-emerald-500/10 border border-emerald-200/60 dark:border-emerald-500/20 rounded-full px-3 py-1.5">
+          <GraduationCap class="w-4 h-4" /> Année scolaire {{ anneeScolaireVisible }}
         </div>
       </div>
     </motion.div>
@@ -210,6 +220,23 @@ onMounted(charger)
     </div>
 
     <Loader2 v-if="chargement" class="w-8 h-8 animate-spin text-emerald-500 mx-auto my-12" />
+
+    <!--
+      Compte créé mais aucun enfant saisi par l'école : sans cette explication,
+      la famille ne voit qu'une page vide et n'a d'autre issue que d'appeler le
+      support. Le rattachement se fait toujours depuis l'école, jamais depuis
+      le compte du parent : lui proposer de le faire lui-même ouvrirait la voie
+      à un parent qui rattacherait l'élève d'une autre école.
+    -->
+    <div
+      v-if="!chargement && rattachement && !rattachement.complete"
+      class="mb-4 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-500/10 dark:border-amber-500/30 px-4 py-3.5"
+    >
+      <Info class="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+      <p class="text-sm text-amber-900 dark:text-amber-200">
+        {{ rattachement.message }}
+      </p>
+    </div>
 
     <template v-else-if="onglet === 'bulletins'">
       <!-- Cartes enfants -->
@@ -491,7 +518,6 @@ onMounted(charger)
                     <th class="px-4 py-3 text-left">Libellé</th>
                     <th class="px-4 py-3 text-right">Montant</th>
                     <th class="px-4 py-3 text-right">Payé</th>
-                    <th class="px-4 py-3 text-right">En attente</th>
                     <th class="px-4 py-3 text-right">Restant</th>
                     <th class="px-4 py-3 text-center">Action</th>
                   </tr>
@@ -501,24 +527,21 @@ onMounted(charger)
                     <td class="px-4 py-3 font-bold text-slate-700 dark:text-slate-300">
                       {{ f.libelle }}
                       <span v-if="f.obligatoire" class="ml-1.5 text-[10px] font-bold text-red-500 dark:text-red-400 uppercase">Obligatoire</span>
+                      <span v-if="f.echeance" class="block text-[11px] font-semibold text-slate-400 dark:text-slate-500 mt-0.5">Échéance : {{ f.echeance }}</span>
                     </td>
                     <td class="px-4 py-3 text-right text-slate-600 dark:text-slate-300 font-semibold">{{ formatMontant(f.montant) }}</td>
                     <td class="px-4 py-3 text-right font-bold" :class="f.paye > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'">{{ formatMontant(f.paye) }}</td>
-                    <td class="px-4 py-3 text-right font-bold" :class="f.en_attente > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400 dark:text-slate-500'">{{ formatMontant(f.en_attente) }}</td>
                     <td class="px-4 py-3 text-right font-bold" :class="f.restant > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'">{{ formatMontant(f.restant) }}</td>
                     <td class="px-4 py-3 text-center">
                       <div class="flex items-center justify-center gap-1.5">
+                        <span v-if="f.restant > 0" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs font-bold">
+                          <Store class="w-3.5 h-3.5" /> À régler à l'école
+                        </span>
                         <button
-                          v-if="f.restant > 0"
-                          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-bold hover:bg-emerald-200 dark:hover:bg-emerald-500/20 transition-colors"
-                          @click="ouvrirPaiementModal(eleve)"
-                        >
-                          <CreditCard class="w-3.5 h-3.5" /> Payer
-                        </button>
-                        <button
-                          v-if="f.paye > 0"
+                          v-if="recuDeFrais(eleve.id, f)"
                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-100 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 text-xs font-bold hover:bg-blue-200 dark:hover:bg-blue-500/20 transition-colors"
-                          @click="ouvrirPdfUrl(`/paiements/${f.frais_id}/recu`)"
+                          title="Imprimer le reçu"
+                          @click="imprimerRecu(recuDeFrais(eleve.id, f).id)"
                         >
                           <Receipt class="w-3.5 h-3.5" /> Reçu
                         </button>
@@ -528,11 +551,11 @@ onMounted(charger)
                 </tbody>
               </table>
             </div>
-            <div v-if="fraisParEnfant[eleve.id].paiements && fraisParEnfant[eleve.id].paiements.length" class="mt-5">
+            <div v-if="paiementsRegles(eleve.id).length" class="mt-5">
               <div class="text-xs font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 mb-3">Historique des paiements</div>
               <div class="space-y-2">
-                <div v-for="paiement in fraisParEnfant[eleve.id].paiements" :key="paiement.id" class="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5">
-                  <div class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0" :class="paiement.statut === 'paye' ? 'bg-emerald-100 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-100 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400'">
+                <div v-for="paiement in paiementsRegles(eleve.id)" :key="paiement.id" class="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5">
+                  <div class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 bg-emerald-100 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                     <Receipt class="w-4 h-4" />
                   </div>
                   <div class="min-w-0 flex-1">
@@ -541,8 +564,8 @@ onMounted(charger)
                   </div>
                   <div class="text-right shrink-0">
                     <div class="text-sm font-black text-slate-700 dark:text-slate-300">{{ formatMontant(paiement.montant) }}</div>
-                    <span class="inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold" :class="paiement.statut === 'paye' ? 'bg-emerald-100 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-amber-100 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400'">
-                      {{ paiement.statut === 'paye' ? 'Payé' : 'En attente' }}
+                    <span class="inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold bg-emerald-100 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                      Payé
                     </span>
                   </div>
                 </div>
@@ -752,41 +775,6 @@ onMounted(charger)
             <Download class="w-4 h-4" /> Télécharger le PDF
           </button>
         </div>
-      </div>
-    </UiModal>
-
-    <!-- Modal paiement en ligne -->
-    <UiModal
-      :ouvert="paiementModalOuvert"
-      :titre="`Payer en ligne — ${enfantPaiement ? enfantPaiement.prenoms + ' ' + enfantPaiement.nom : ''}`"
-      @fermer="paiementModalOuvert = false"
-    >
-      <div v-if="enfantPaiement && fraisParEnfant[enfantPaiement.id]" class="space-y-5">
-        <div>
-          <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-2">Frais à payer</label>
-          <select
-            v-model="fraisSelectionne"
-            class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold text-slate-600 dark:text-slate-300 px-4 py-3 focus:border-emerald-400/50 focus:ring-2 focus:ring-emerald-500/20 outline-none"
-          >
-            <option value="">— Sélectionner un frais —</option>
-            <option
-              v-for="f in fraisParEnfant[enfantPaiement.id].frais.filter(x => x.restant > 0)"
-              :key="f.frais_id"
-              :value="f.frais_id"
-            >
-              {{ f.libelle }} — Restant : {{ formatMontant(f.restant) }}
-            </option>
-          </select>
-        </div>
-        <button
-          class="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white text-sm font-bold shadow-lg shadow-emerald-600/20 hover:shadow-emerald-600/35 transition-shadow disabled:opacity-50 disabled:cursor-not-allowed"
-          :disabled="paiementEnCours || !fraisSelectionne"
-          @click="payerEnLigne"
-        >
-          <Loader2 v-if="paiementEnCours" class="w-4 h-4 animate-spin" />
-          <CreditCard v-else class="w-4 h-4" />
-          {{ paiementEnCours ? 'Traitement en cours...' : 'Confirmer le paiement' }}
-        </button>
       </div>
     </UiModal>
   </div>

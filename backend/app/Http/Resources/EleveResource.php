@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,6 +21,9 @@ final class EleveResource extends JsonResource
             'tuteur_nom' => $this->tuteur_nom,
             'tuteur_email' => $this->tuteur_email,
             'tuteur_telephone' => $this->tuteur_telephone,
+            'tuteur_email_modifie_le' => $this->whenLoaded('tuteurs', fn (): ?string => $this->tuteurs
+                ->max(fn (User $tuteur) => $tuteur->email_modifie_le)
+                ?->toDateString()),
             'classe_nom' => $this->inscriptions->sortByDesc('date_inscription')->first()?->classe?->nom,
             'classe_id' => $this->inscriptions->sortByDesc('date_inscription')->first()?->classe_id,
             'inscriptions' => InscriptionResource::collection($this->whenLoaded('inscriptions')),

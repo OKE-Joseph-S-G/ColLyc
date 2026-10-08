@@ -769,6 +769,9 @@ onMounted(async () => { await Promise.all([charger(), chargerClasses()]) })
             <div class="min-w-0">
               <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">E-mail tuteur</div>
               <div class="text-sm font-bold text-slate-800 dark:text-slate-200 truncate">{{ dossier.tuteur_email || '—' }}</div>
+              <div v-if="dossier.tuteur_email_modifie_le" class="inline-flex items-center gap-1 mt-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400" :title="'Un compte parent lié a modifié son email le ' + dossier.tuteur_email_modifie_le">
+                <Pencil class="w-3 h-3" /> mis à jour le {{ dossier.tuteur_email_modifie_le }}
+              </div>
             </div>
           </div>
         </div>

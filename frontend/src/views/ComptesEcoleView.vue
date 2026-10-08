@@ -4,7 +4,7 @@ import { api } from '../services/api.js'
 import { useAuth } from '../stores/auth.js'
 import { toastSucces, toastErreur } from '../stores/toasts.js'
 import UiModal from '../components/ui/UiModal.vue'
-import { RefreshCw, Loader2, UserCog, KeyRound, ShieldCheck, ShieldOff, Plus, AlertTriangle } from '@lucide/vue'
+import { RefreshCw, Loader2, UserCog, KeyRound, ShieldCheck, ShieldOff, Plus, AlertTriangle, Pencil } from '@lucide/vue'
 
 const { state } = useAuth()
 const monId = computed(() => state.user?.id ?? null)
@@ -136,6 +136,9 @@ onMounted(charger)
                 <span v-if="c.id === monId" class="ml-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">Vous</span>
               </div>
               <div class="text-xs text-slate-400 truncate">{{ c.email }} · {{ c.role_libelle }} · créé le {{ c.cree_le }}</div>
+              <span v-if="c.email_modifie_le" class="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-amber-500" :title="'Email modifié par le compte le ' + c.email_modifie_le">
+                <Pencil class="w-3 h-3" /> Email modifié le {{ c.email_modifie_le }}
+              </span>
             </div>
           </div>
           <div class="flex items-center gap-3 shrink-0">

@@ -27,7 +27,7 @@ final class EnseignantController extends Controller
     public function index(): JsonResponse
     {
         $enseignants = Enseignant::query()
-            ->with('user:id,email')
+            ->with('user:id,email,email_modifie_le')
             ->with(['classeMatieres' => fn ($q) => $q->with('classe:id,nom')])
             ->with('matiere:id,code,nom,abreviation')
             ->with('classesPrincipales:id,nom')
@@ -149,15 +149,24 @@ final class EnseignantController extends Controller
         $enseignant->email = $email;
         $enseignant->save();
 
-        if ($enseignant->user !== null) {
-            $enseignant->user->update([
+        $compte = $enseignant->user;
+        if ($compte !== null) {
+            $emailAvant = $compte->email;
+            $compte->update([
                 'name' => 'Professeur '.trim("{$enseignant->nom} {$enseignant->prenoms}"),
                 'email' => $email,
                 'telephone' => $enseignant->telephone,
             ]);
+
+            // L'école a tranché : sa modification d'email prend le pas sur le
+            // marqueur « modifié par l'enseignant ».
+            if ($emailAvant !== $email) {
+                $compte->email_modifie_le = null;
+                $compte->save();
+            }
         }
 
-        return response()->json(['data' => $this->formater($enseignant->fresh()->load('user:id,email'))]);
+        return response()->json(['data' => $this->formater($enseignant->fresh()->load('user:id,email,email_modifie_le'))]);
     }
 
     /**
@@ -603,6 +612,7 @@ final class EnseignantController extends Controller
             'classes_enseignees' => $classes->all(),
             'a_compte' => $enseignant->user_id !== null,
             'compte_email' => $enseignant->user?->email,
+            'email_modifie_le' => $enseignant->user?->email_modifie_le?->toDateString(),
             'etablissement_id' => $enseignant->etablissement_id,
         ];
     }

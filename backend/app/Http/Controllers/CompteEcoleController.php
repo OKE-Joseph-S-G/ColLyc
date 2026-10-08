@@ -164,7 +164,7 @@ final class CompteEcoleController extends Controller
     /**
      * Fiche d'un compte, jamais son empreinte de mot de passe.
      *
-     * @return array{id: int, nom: string, email: string, role: string, role_libelle: string, desactive_le: ?string, doit_changer_mot_de_passe: bool, cree_le: ?string}
+     * @return array{id: int, nom: string, email: string, role: string, role_libelle: string, desactive_le: ?string, doit_changer_mot_de_passe: bool, cree_le: ?string, email_modifie_le: ?string}
      */
     private function compteRessource(User $utilisateur): array
     {
@@ -177,6 +177,7 @@ final class CompteEcoleController extends Controller
             'desactive_le' => $utilisateur->desactive_le?->toDateTimeString(),
             'doit_changer_mot_de_passe' => (bool) $utilisateur->doit_changer_mot_de_passe,
             'cree_le' => $utilisateur->created_at?->toDateString(),
+            'email_modifie_le' => $utilisateur->email_modifie_le?->toDateString(),
         ];
     }
 }

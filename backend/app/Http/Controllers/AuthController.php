@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Enums\Role;
 use App\Http\Resources\UserResource;
 use App\Mail\CollycNotificationMail;
+use App\Models\Eleve;
+use App\Models\Enseignant;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\SmsService;
@@ -285,13 +287,54 @@ final class AuthController extends Controller
         ]);
 
         $user = $request->user();
+        $ancienEmail = mb_strtolower((string) $user->email);
+        $nouvelEmail = mb_strtolower($donnees['email']);
         $user->name = $donnees['name'];
-        $user->email = mb_strtolower($donnees['email']);
+        $user->email = $nouvelEmail;
         $telephone = trim((string) ($donnees['telephone'] ?? ''));
         $user->telephone = filled($telephone) ? (SmsService::normaliserTelephone($telephone) ?? $telephone) : null;
+
+        if ($nouvelEmail !== $ancienEmail) {
+            $user->email_modifie_le = now();
+            $this->propagerEmail($user, $ancienEmail, $nouvelEmail);
+        }
+
         $user->save();
 
         return response()->json(['user' => new UserResource($user->refresh())]);
+    }
+
+    /**
+     * Tient à jour les fiches qui référencent le compte après un changement
+     * d'email depuis le profil :
+     *
+     * - enseignant : la fiche suit le compte, sinon elle conserverait un email
+     *   périmé qui écraserait le compte à la prochaine édition par l'école ;
+     * - parent : le tuteur_email d'une fiche élève n'est mis à jour que si la
+     *   fiche contient encore l'ancien email du compte. Une fiche est la
+     *   propriété de l'école et peut citer un autre tuteur (ex. le père alors
+     *   que la mère a un compte lié) : on ne doit jamais l'écraser.
+     */
+    private function propagerEmail(User $user, string $ancienEmail, string $nouvelEmail): void
+    {
+        if ($user->role === Role::Enseignant) {
+            Enseignant::query()
+                ->where('user_id', $user->id)
+                ->update(['email' => $nouvelEmail]);
+
+            return;
+        }
+
+        if ($user->role === Role::Parent) {
+            $idsEleves = $user->eleves()->pluck('tuteur_eleves.eleve_id');
+
+            if ($idsEleves->isNotEmpty()) {
+                Eleve::query()
+                    ->whereIn('id', $idsEleves)
+                    ->whereRaw('LOWER(tuteur_email) = ?', [$ancienEmail])
+                    ->update(['tuteur_email' => $nouvelEmail]);
+            }
+        }
     }
 
     /** Change le mot de passe de l'utilisateur connecté (ancien mot de passe requis). */

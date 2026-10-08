@@ -37,7 +37,7 @@ final class EleveController extends Controller
     {
         return EleveResource::collection(
             $this->queryEleves($request)
-                ->with(['inscriptions' => fn ($q) => $q->latest('date_inscription'), 'inscriptions.classe'])
+                ->with(['inscriptions' => fn ($q) => $q->latest('date_inscription'), 'inscriptions.classe', 'tuteurs:id,email_modifie_le'])
                 ->paginate((int) $request->query('par_page', '50')),
         );
     }
@@ -155,7 +155,7 @@ final class EleveController extends Controller
 
         $this->notifierInscription($eleve);
 
-        return new EleveResource($eleve);
+        return new EleveResource($eleve->load('tuteurs:id,email_modifie_le'));
     }
 
     public function show(Request $request, Eleve $eleve): EleveResource
@@ -172,7 +172,7 @@ final class EleveController extends Controller
             abort(403, 'Accès refusé à cet élève.');
         }
 
-        return new EleveResource($eleve->load('inscriptions.classe.niveau'));
+        return new EleveResource($eleve->load('inscriptions.classe.niveau', 'tuteurs:id,email_modifie_le'));
     }
 
     public function update(Request $request, Eleve $eleve): EleveResource
@@ -223,7 +223,7 @@ final class EleveController extends Controller
                     ->orWhere('prenoms', 'like', '%'.$request->string('recherche').'%')
                     ->orWhere('matricule', 'like', '%'.$request->string('recherche').'%')),
             )
-            ->with(['inscriptions' => fn ($q) => $q->latest('date_inscription'), 'inscriptions.classe'])
+            ->with(['inscriptions' => fn ($q) => $q->latest('date_inscription'), 'inscriptions.classe', 'tuteurs:id,email_modifie_le'])
             ->orderByDesc('deleted_at')
             ->paginate((int) $request->query('par_page', '50'));
 

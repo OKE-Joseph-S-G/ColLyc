@@ -223,6 +223,9 @@ onMounted(() => { chargerOptions(); charger() })
                   <span v-if="ens.a_compte" class="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-black text-emerald-600 dark:text-emerald-400 px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/10">
                     <ShieldCheck class="w-3 h-3" /> compte
                   </span>
+                  <span v-if="ens.email_modifie_le" class="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-black text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/10" :title="'Modifié par l’enseignant le ' + ens.email_modifie_le">
+                    <Pencil class="w-3 h-3" /> modifié
+                  </span>
                 </div>
               </td>
               <td class="px-5 py-3.5">

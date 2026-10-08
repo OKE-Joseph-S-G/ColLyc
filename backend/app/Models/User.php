@@ -94,6 +94,7 @@ class User extends Authenticatable
             'role' => Role::class,
             'doit_changer_mot_de_passe' => 'boolean',
             'desactive_le' => 'datetime',
+            'email_modifie_le' => 'datetime',
             'code_reinitialisation_expire_le' => 'datetime',
             'code_reinitialisation_tentatives' => 'integer',
         ];

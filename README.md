@@ -478,6 +478,10 @@ ColLyc surveille en temps réel et déclenche des alertes :
 
 ## 🤖 Module IA — Analyse des performances
 
+> L'analyse est assurée par un **moteur de scoring intégré au backend Laravel** (comparaison
+> aux moyennes de classe, détection des décrochages et des progressions). Aucun service externe
+> ni modèle Python n'est requis. Les fonctions ci-dessous décrivent la cible fonctionnelle.
+
 ### Fonctionnalités IA
 
 | Fonctionnalité | Description |
@@ -507,15 +511,16 @@ ColLyc surveille en temps réel et déclenche des alertes :
 
 | Couche | Technologie |
 |---|---|
-| **Frontend** | React.js / Vue.js 3 + Tailwind CSS |
-| **Backend** | Laravel 11 (PHP 8.2+) |
-| **Base de données** | MySQL 8 / PostgreSQL |
-| **IA / ML** | Python 3.11 + FastAPI + scikit-learn / OpenAI API |
-| **Authentification** | Laravel Sanctum / JWT |
-| **Notifications** | Twilio (SMS) + Mailgun (Email) |
-| **Déploiement** | Docker + Nginx + VPS (OVH / DigitalOcean) |
-| **Cache** | Redis |
-| **Tests** | PHPUnit + Jest + Pytest |
+| **Frontend web** | Vue 3 + Vite + Tailwind CSS |
+| **Application mobile** | Expo / React Native (TypeScript) |
+| **Backend** | Laravel 13 (PHP 8.3+) |
+| **Base de données** | MySQL 8 / MariaDB |
+| **Analyse pédagogique** | Moteur de scoring intégré au backend (Laravel) |
+| **Authentification** | Laravel Sanctum (jetons d'API) |
+| **Notifications** | Passerelles SMS (OnOff, RouteSMS, SMS Partner) + e-mail SMTP |
+| **Déploiement** | Nginx + PHP-FPM + VPS (sans Docker) |
+| **Cache / files d'attente** | Redis (ou base de données) |
+| **Tests** | PHPUnit (backend) + Vitest (frontend) |
 
 ---
 
@@ -525,63 +530,38 @@ ColLyc surveille en temps réel et déclenche des alertes :
 ColLyc/
 +-- backend/                             # API Laravel
 |   +-- app/
-|   |   +-- Models/
-|   |   |   +-- Eleve.php               # Modèle élève
-|   |   |   +-- Enseignant.php          # Modèle enseignant
-|   |   |   +-- Classe.php              # Modèle classe
-|   |   |   +-- Matiere.php             # Matière + coefficient
-|   |   |   +-- Interrogation.php       # Notes des interrogations
-|   |   |   +-- Devoir.php              # Notes des devoirs surveillés
-|   |   |   +-- Conduite.php            # Note de conduite (coeff. 1)
-|   |   |   +-- Bulletin.php            # Bulletin trimestriel
-|   |   |   +-- MoyenneMatiere.php      # Moy. interros, devoirs, matière
-|   |   |   +-- MoyenneGenerale.php     # MG + rang + mention + décision
-|   |   |   +-- Classement.php          # Rang, 1er classe, 1er cycle
-|   |   +-- Http/Controllers/
-|   |   |   +-- NoteController.php      # Saisie interros & devoirs
-|   |   |   +-- ConduiteController.php  # Saisie note de conduite
-|   |   |   +-- BulletinController.php  # Génération bulletins PDF
-|   |   |   +-- ClassementController.php # Classements & palmarès
-|   |   |   +-- EleveController.php
-|   |   |   +-- EnseignantController.php
-|   |   +-- Services/
-|   |   |   +-- CalculMoyenneService.php    # Logique calcul moyennes
-|   |   |   +-- ClassementService.php       # Calcul rangs & détection 1ers
-|   |   |   +-- BulletinService.php         # Génération PDF
-|   |   |   +-- AlerteService.php           # Détection & alertes automatiques
-|   |   +-- Policies/                   # Autorisations par rôle
+|   |   +-- Models/                      # Élève, Classe, Bulletin, Annonce…
+|   |   +-- Http/Controllers/            # Notes, bulletins, espace, annonces…
+|   |   +-- Services/                    # Logique métier (moyennes, PDF, SMS…)
 |   +-- database/
-|   |   +-- migrations/                 # Schéma BDD
-|   |   +-- seeders/
-|   |       +-- MatiereSeeder.php       # Matières + coefficients + Conduite
-|   +-- routes/api.php
+|   |   +-- migrations/                  # Schéma BDD
+|   |   +-- seeders/                     # Données de référence
+|   +-- routes/api.php                   # Endpoints /api/v1
+|   +-- tests/                           # PHPUnit
 |
-+-- frontend/                           # Application React/Vue
++-- frontend/                            # Application web Vue 3 + Vite
 |   +-- src/
-|   |   +-- pages/
-|   |   |   +-- Dashboard/
-|   |   |   +-- Eleves/
-|   |   |   +-- Notes/                  # Saisie interros, devoirs & conduite
-|   |   |   +-- Classements/           # Rangs, palmarès, tableau d'honneur
-|   |   |   +-- Bulletins/
-|   |   |   +-- Finances/
-|   |   +-- components/
-|   |   +-- services/
-|   +-- public/
+|   |   +-- views/                       # Écrans (dashboard, notes, bulletins…)
+|   |   +-- components/                  # Composants UI réutilisables
+|   |   +-- services/api.js              # Client HTTP
+|   |   +-- stores/                      # Auth / état global
+|   +-- tests/                           # Vitest
 |
-+-- ia/                                 # Module IA
-|   +-- models/
-|   +-- training/
-|   +-- api/                            # Microservice FastAPI
-|   +-- tests/
++-- mobile/                              # Application mobile Expo / React Native
+|   +-- src/
+|   |   +-- app/                         # Écrans (expo-router)
+|   |   +-- components/                  # Composants partagés
+|   |   +-- lib/api.ts                   # Client HTTP (EXPO_PUBLIC_API_URL)
 |
-+-- docs/
-|   +-- Matieres_et_coefficients_secondaire_Benin.md
-|
-+-- docker-compose.yml
-+-- .env.example
++-- docs/deploiement.md                  # Guide de mise en production
++-- .github/workflows/ci.yml             # Intégration continue
++-- image/                               # Logos, cachets, signatures
++-- LICENSE
 +-- README.md
 ```
+
+> Le troisième composant, l'**application mobile** (`mobile/`), est une application Expo / React Native destinée aux familles et aux enseignants : consultation des bulletins, annonces internes, notifications et situation de chaque enfant.
+
 
 ---
 
@@ -589,16 +569,15 @@ ColLyc/
 
 ### Prérequis
 
-- PHP 8.2+ & Composer
+- PHP 8.3+ & Composer
 - Node.js 20+ & npm
-- MySQL 8 ou PostgreSQL 15
-- Python 3.11+ & pip
-- Docker (optionnel mais recommandé)
+- MySQL 8 / MariaDB (ou SQLite pour un essai rapide)
+- (Optionnel en production) Redis pour le cache et les files d'attente
 
 ### 1. Cloner le dépôt
 
 ```bash
-git clone https://github.com/votre-username/ColLyc.git
+git clone git@github.com:OKE-Joseph-S-G/ColLyc.git
 cd ColLyc
 ```
 
@@ -623,21 +602,36 @@ cp .env.example .env.local
 npm run dev
 ```
 
-### 4. Module IA
+### 4. Application mobile (Expo)
 
 ```bash
-cd ia
-pip install -r requirements.txt
-uvicorn api.main:app --reload --port 8001
+cd mobile
+npm install
+npx expo start
 ```
 
-### 5. Docker (recommandé)
+Créez un fichier `mobile/.env` avec l'URL de l'API (sinon l'app déduit l'hôte du bundler en développement) :
+
+```dotenv
+EXPO_PUBLIC_API_URL=http://127.0.0.1:8000/api/v1
+```
+
+Vérifications avant livraison : `npx tsc --noEmit`, `npx expo lint`, `npx expo-doctor`.
+
+### 5. Tests
 
 ```bash
-cp .env.example .env
-docker-compose up -d
-# Accessible sur http://localhost:8000
+# Backend (PHPUnit)
+cd backend && php artisan test
+
+# Frontend (Vitest)
+cd frontend && npm test
 ```
+
+### 6. Déploiement
+
+Guide complet : [`docs/deploiement.md`](docs/deploiement.md) — cible
+**Nginx + PHP-FPM + VPS**, sans Docker.
 
 ---
 

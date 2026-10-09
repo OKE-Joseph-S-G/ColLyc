@@ -2,7 +2,9 @@
 
 use App\Enums\Role;
 use App\Http\Controllers\AlerteController;
+use App\Http\Controllers\AnalyseIaController;
 use App\Http\Controllers\AnneeScolaireController;
+use App\Http\Controllers\AnnonceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BulletinController;
 use App\Http\Controllers\CahierTexteController;
@@ -203,6 +205,12 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value);
         Route::get('eleves/export/pdf', [EleveController::class, 'exporterPdf'])
             ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value);
+        // --- Analyse des performances / IA : fiche élève + vue de pilotage ---
+        // (risques-ia avant la route {eleve} pour eviter la capture du segment)
+        Route::get('eleves/risques-ia', [AnalyseIaController::class, 'risques'])
+            ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value);
+        Route::get('eleves/{eleve}/analyse-ia', [AnalyseIaController::class, 'analyser'])
+            ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value);
         Route::apiResource('eleves', EleveController::class)->parameters(['eleves' => 'eleve'])->only(['index', 'show'])
             ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value);
 
@@ -258,6 +266,24 @@ Route::prefix('v1')->group(function (): void {
             Route::get('communications', [MessageController::class, 'index']);
         });
         Route::get('paiements/{paiement}/recu', [PaiementController::class, 'recu'])->middleware('donnees-scolaires');
+
+        // --- Messagerie interne (annonces) ---
+        // La direction publie ; les enseignants et parents lisent. Le compteur
+        // de non-lus alimente le rafraîchissement périodique du frontend.
+        // `annonces/non-lues` doit précéder `annonces/{annonce}` (même nombre de
+        // segments) pour ne pas être capturé comme un identifiant.
+        Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value.','.Role::Parent->value)->group(function (): void {
+            Route::get('annonces', [AnnonceController::class, 'index']);
+            Route::get('annonces/non-lues', [AnnonceController::class, 'nonLues']);
+            Route::get('annonces/{annonce}', [AnnonceController::class, 'show']);
+            Route::post('annonces/{annonce}/lue', [AnnonceController::class, 'marquerLue']);
+        });
+
+        // Écritures réservées à la direction.
+        Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value)->group(function (): void {
+            Route::post('annonces', [AnnonceController::class, 'store']);
+            Route::delete('annonces/{annonce}', [AnnonceController::class, 'destroy']);
+        });
 
         // --- Crédits SMS : lecture pour l'école, demande pour la direction ---
         // Il n'y a plus d'achat en ligne : le directeur verse sur un compte
@@ -387,6 +413,8 @@ Route::prefix('v1')->group(function (): void {
             Route::get('classes/{classe}/classement', [ClassementController::class, 'classement']);
             Route::get('classes/{classe}/palmares', [ClassementController::class, 'palmares']);
             Route::get('tableau-honneur', [ClassementController::class, 'tableauHonneur']);
+            Route::get('classes/{classe}/attestations/premier-de-classe', [ClassementController::class, 'attestationPremierDeClasse']);
+            Route::get('classes/{classe}/attestations/premier-de-cycle', [ClassementController::class, 'attestationPremierDeCycle']);
         });
     });
 });

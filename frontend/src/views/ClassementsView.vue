@@ -1,9 +1,9 @@
 <script setup>
 import { onMounted, ref, computed } from 'vue'
 import { motion, AnimatePresence } from 'motion-v'
-import { api } from '../services/api.js'
-import { toastErreur } from '../stores/toasts.js'
-import { Trophy, Star, BarChart2, Medal, Crown, TrendingUp, Loader2, GraduationCap } from '@lucide/vue'
+import { api, telechargerFichier } from '../services/api.js'
+import { toastErreur, toastSucces } from '../stores/toasts.js'
+import { Trophy, Star, BarChart2, Medal, Crown, TrendingUp, Loader2, GraduationCap, Award, FileDown } from '@lucide/vue'
 
 const classes = ref([])
 const trimestres = ref([])
@@ -13,6 +13,7 @@ const palmares = ref([])
 const premierEtablissement = ref(null)
 const chargement = ref(false)
 const classeActive = ref('')
+const telechargement = ref('')
 
 const top3 = computed(() => palmares.value.slice(0, 3))
 
@@ -85,6 +86,23 @@ async function chargerClassements () {
       if (h.data && h.data.length > 0) premierEtablissement.value = h.data[0]
     } catch {}
   } catch (e) { toastErreur(e.message) } finally { chargement.value = false }
+}
+
+async function telechargerAttestation (type) {
+  if (!classeId.value) return
+  const tid = trimestreId.value || trimestreActif()
+  telechargement.value = type
+  try {
+    await telechargerFichier(
+      `/classes/${classeId.value}/attestations/premier-de-${type}?trimestre_id=${tid}`,
+      type === 'cycle' ? 'attestation-1er-cycle.pdf' : 'attestation-1er-classe.pdf',
+    )
+    toastSucces('Attestation téléchargée.')
+  } catch (e) {
+    toastErreur(e.message)
+  } finally {
+    telechargement.value = ''
+  }
 }
 
 function nomEleve (e) { return e.eleve?.nom || e.nom || 'Élève' }
@@ -192,6 +210,47 @@ onMounted(async () => {
         </motion.button>
       </div>
     </div>
+
+    <!-- Attestations -->
+    <AnimatePresence>
+      <motion.div
+        v-if="classeId"
+        :initial="{ opacity: 0, y: 16 }" :animate="{ opacity: 1, y: 0 }" :transition="{ type: 'spring', stiffness: 140, damping: 18 }"
+        class="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-6"
+      >
+        <div class="flex items-start gap-3 flex-wrap">
+          <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-600/25 shrink-0">
+            <Award class="w-6 h-6" />
+          </div>
+          <div class="flex-1 min-w-[200px]">
+            <h2 class="font-black text-slate-900 dark:text-white">Attestations d'honneur</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">Délivrez un PDF au lauréat du trimestre — générez d'abord les bulletins.</p>
+          </div>
+          <div class="flex flex-wrap gap-2 ml-auto">
+            <motion.button
+              :disabled="!!telechargement"
+              :while-hover="{ scale: telechargement ? 1 : 1.03 }" :while-tap="{ scale: 0.97 }"
+              class="inline-flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 px-4 py-2.5 text-sm font-black disabled:opacity-50 transition-all"
+              @click="telechargerAttestation('classe')"
+            >
+              <Loader2 v-if="telechargement === 'classe'" class="w-4 h-4 animate-spin" />
+              <FileDown v-else class="w-4 h-4" />
+              1er de la classe
+            </motion.button>
+            <motion.button
+              :disabled="!!telechargement"
+              :while-hover="{ scale: telechargement ? 1 : 1.03 }" :while-tap="{ scale: 0.97 }"
+              class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white px-4 py-2.5 text-sm font-black disabled:opacity-50 shadow-lg shadow-amber-600/25 transition-all"
+              @click="telechargerAttestation('cycle')"
+            >
+              <Loader2 v-if="telechargement === 'cycle'" class="w-4 h-4 animate-spin" />
+              <Crown v-else class="w-4 h-4" />
+              1er du cycle
+            </motion.button>
+          </div>
+        </div>
+      </motion.div>
+    </AnimatePresence>
 
     <!-- Podium -->
     <AnimatePresence>

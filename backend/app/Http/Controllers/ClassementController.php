@@ -11,11 +11,14 @@ use App\Models\Trimestre;
 use App\Models\User;
 use App\Rules\ExisteDansLePerimetre;
 use App\Services\AccesEnseignantService;
+use App\Services\AttestationService;
+use App\Services\PdfService;
 use App\Services\TuteurCompteService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 
 final class ClassementController extends Controller
 {
@@ -24,6 +27,8 @@ final class ClassementController extends Controller
     public function __construct(
         private readonly AccesEnseignantService $accesEnseignant,
         private readonly TuteurCompteService $tuteurs,
+        private readonly PdfService $pdf,
+        private readonly AttestationService $attestations,
     ) {}
 
     /**
@@ -93,6 +98,67 @@ final class ClassementController extends Controller
                 ->orderByDesc('moyenne_generale')
                 ->get(),
         );
+    }
+
+    /**
+     * Attestation d'honneur : 1er de la classe.
+     */
+    public function attestationPremierDeClasse(Request $request, Classe $classe)
+    {
+        $this->autoriserClasse($request, $classe);
+        $trimestre = $this->trimestreValide($request);
+
+        $bulletin = $this->attestations->premierDeClasse($classe, $trimestre);
+        $this->exigerBulletin($bulletin);
+
+        $titre = "Attestation — 1er de la classe {$classe->nom}";
+
+        return $this->pdf->depuisVue(view('pdf.attestation', [
+            'titre' => $titre,
+            'portee' => "la classe de {$bulletin->inscription->classe->nom}",
+            'classe' => $classe,
+            'trimestre' => $trimestre,
+            'bulletin' => $bulletin,
+        ]), Str::slug($titre).'.pdf');
+    }
+
+    /**
+     * Attestation d'honneur : 1er du cycle (meilleure moyenne générale parmi
+     * toutes les classes du même cycle, toutes classes confondues).
+     */
+    public function attestationPremierDeCycle(Request $request, Classe $classe)
+    {
+        $this->autoriserClasse($request, $classe);
+        $trimestre = $this->trimestreValide($request);
+
+        $bulletin = $this->attestations->premierDuCycle($classe, $trimestre);
+        $this->exigerBulletin($bulletin);
+
+        $libelleCycle = ($classe->niveau?->cycle?->value === 'premier') ? 'premier' : 'second';
+
+        return $this->pdf->depuisVue(view('pdf.attestation', [
+            'titre' => 'Attestation — 1er du '.$libelleCycle.' cycle',
+            'portee' => 'du '.$libelleCycle.' cycle',
+            'classe' => $bulletin->inscription->classe,
+            'trimestre' => $trimestre,
+            'bulletin' => $bulletin,
+        ]), 'attestation-1er-'.$libelleCycle.'-cycle.pdf');
+    }
+
+    private function trimestreValide(Request $request): Trimestre
+    {
+        $donnees = $request->validate([
+            'trimestre_id' => ['required', 'integer', new ExisteDansLePerimetre(Trimestre::class, 'trimestre')],
+        ]);
+
+        return Trimestre::query()->findOrFail($donnees['trimestre_id']);
+    }
+
+    private function exigerBulletin(?Bulletin $bulletin): void
+    {
+        if ($bulletin === null) {
+            abort(422, 'Aucun bulletin disponible pour cette période : générez d\'abord les bulletins du trimestre.');
+        }
     }
 
     private function bulletinsDeClasse(Request $request, Classe $classe): Builder

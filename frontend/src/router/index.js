@@ -28,10 +28,12 @@ const routes = [
   { path: '/fiche-de-notes', name: 'fiche-de-notes', component: () => import('../views/FicheDeNotesView.vue') },
   { path: '/bulletins', name: 'bulletins', component: () => import('../views/BulletinsView.vue') },
   { path: '/classements', name: 'classements', component: () => import('../views/ClassementsView.vue') },
+  { path: '/analyse-ia', name: 'analyse-ia', component: () => import('../views/AnalyseIaView.vue') },
   { path: '/import', name: 'import', component: () => import('../views/ImportExportView.vue') },
   { path: '/scolarite', name: 'scolarite', component: () => import('../views/ScolariteView.vue') },
   { path: '/deliberation', name: 'deliberation', component: () => import('../views/DeliberationView.vue') },
   { path: '/communication', name: 'communication', component: () => import('../views/CommunicationView.vue') },
+  { path: '/messagerie', name: 'messagerie', component: () => import('../views/AnnoncesView.vue') },
   { path: '/profil', name: 'profil', component: () => import('../views/ProfilView.vue') },
   { path: '/orchestrateur', name: 'orchestrateur', component: () => import('../views/OrchestrateurView.vue') },
   { path: '/etablissement', name: 'etablissement', component: () => import('../views/EtablissementView.vue') },
@@ -68,7 +70,7 @@ router.beforeEach((vers) => {
 
   if (!estPlateforme() && vers.path.startsWith('/plateforme')) return accueil()
 
-  if (estParent() && vers.name !== 'espace' && vers.name !== 'profil' && vers.name !== 'changer-mot-de-passe') {
+  if (estParent() && vers.name !== 'espace' && vers.name !== 'messagerie' && vers.name !== 'profil' && vers.name !== 'changer-mot-de-passe') {
     return { name: 'espace' }
   }
 

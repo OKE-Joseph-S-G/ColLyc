@@ -1,0 +1,46 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+vi.mock('../src/services/api.js', () => ({
+  api: { jeton: () => 'jeton-de-test', post: vi.fn(), get: vi.fn() },
+  surSessionExpiree: vi.fn(),
+}))
+
+import { useAuth } from '../src/stores/auth.js'
+
+describe('store auth — aiguillage d\'accueil', () => {
+  const auth = useAuth()
+
+  beforeEach(() => {
+    auth.state.user = null
+  })
+
+  it('envoie un parent vers son espace dédié', () => {
+    auth.state.user = { role: 'parent' }
+
+    expect(auth.estParent()).toBe(true)
+    expect(auth.estPlateforme()).toBe(false)
+    expect(auth.accueil()).toBe('/espace')
+  })
+
+  it('envoie la plateforme vers la console d\'administration', () => {
+    auth.state.user = { role: 'super_admin' }
+
+    expect(auth.estPlateforme()).toBe(true)
+    expect(auth.accueil()).toBe('/plateforme')
+  })
+
+  it('envoie le personnel vers le tableau de bord scolaire', () => {
+    auth.state.user = { role: 'enseignant' }
+
+    expect(auth.estParent()).toBe(false)
+    expect(auth.accueil()).toBe('/dashboard')
+  })
+
+  it('considère "connecte" vrai uniquement avec un utilisateur et un jeton', () => {
+    expect(auth.connecte()).toBe(false)
+
+    auth.state.user = { role: 'parent' }
+
+    expect(auth.connecte()).toBe(true)
+  })
+})

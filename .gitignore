@@ -15,6 +15,7 @@
 # ===== Frontend Vite =====
 /frontend/node_modules/
 /frontend/dist/
+/frontend/coverage/
 /frontend/.env
 /frontend/.env.*.local
 

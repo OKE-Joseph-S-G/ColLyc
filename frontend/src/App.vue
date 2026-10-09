@@ -174,6 +174,7 @@ const liens = computed(() => {
   if (estParent) {
     return [
       { vers: '/espace', label: 'Mes enfants', icone: Users },
+      { vers: '/messagerie', label: 'Annonces', icone: MessageSquare },
       { vers: '/profil', label: 'Mon profil', icone: Settings },
     ]
   }
@@ -194,6 +195,8 @@ const liens = computed(() => {
       { vers: '/notes', label: 'Saisie des notes', icone: PenTool },
       { vers: '/fiche-de-notes', label: 'Ma fiche de notes', icone: ClipboardList },
       { vers: '/classements', label: 'Classements', icone: Trophy },
+      { vers: '/analyse-ia', label: 'Analyse IA', icone: Sparkles },
+      { vers: '/messagerie', label: 'Annonces', icone: MessageSquare },
     )
   } else {
     base.push(
@@ -202,6 +205,7 @@ const liens = computed(() => {
       { vers: '/notes', label: 'Saisie des notes', icone: PenTool },
       { vers: '/bulletins', label: 'Bulletins', icone: FileText },
       { vers: '/classements', label: 'Classements', icone: Trophy },
+      { vers: '/analyse-ia', label: 'Analyse IA', icone: Sparkles },
       { vers: '/calendrier', label: 'Calendrier scolaire', icone: CalendarDays },
       { vers: '/emploi-du-temps', label: 'Emploi du temps', icone: CalendarClock },
       { separateur: true, label: 'Gestion' },
@@ -221,6 +225,7 @@ const liens = computed(() => {
         : []),
       { vers: '/deliberation', label: 'Délibération', icone: GraduationCap },
       { vers: '/communication', label: 'Communication', icone: Send },
+      { vers: '/messagerie', label: 'Annonces internes', icone: MessageSquare },
       { vers: '/support', label: 'Support', icone: LifeBuoy },
     )
   }

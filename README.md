@@ -747,7 +747,9 @@ git push origin feature/nom-de-la-fonctionnalite
 
 ## 📄 Licence
 
-Ce projet est sous licence **MIT**. Voir le fichier `LICENSE` pour plus de détails.
+Logiciel **propriétaire** — © 2026 **OKE S.G Joseph** et **Code Crafters Solutions**. Tous droits réservés.
+Toute utilisation, copie, modification, distribution ou vente est interdite sans autorisation écrite préalable.
+Voir le fichier [`LICENSE`](LICENSE). Demande de licence : `geslycorpentsolution@gmail.com`.
 
 ---
 

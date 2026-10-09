@@ -747,7 +747,7 @@ git push origin feature/nom-de-la-fonctionnalite
 
 ## 📄 Licence
 
-Logiciel **propriétaire** — © 2026 **OKE S.G Joseph** et **Code Crafters Solutions**. Tous droits réservés.
+Logiciel **propriétaire** — © 2026 **OKE S.G Joseph** et **JSG Code Crafters Solutions**. Tous droits réservés.
 Toute utilisation, copie, modification, distribution ou vente est interdite sans autorisation écrite préalable.
 Voir le fichier [`LICENSE`](LICENSE). Demande de licence : `geslycorpentsolution@gmail.com`.
 

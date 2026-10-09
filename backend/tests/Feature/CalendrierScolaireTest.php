@@ -319,7 +319,7 @@ class CalendrierScolaireTest extends TestCase
 
         $periodes = Cache::get('calendrier.scolaire:periodes-non-cours:2026');
         $this->assertIsArray($periodes);
-        $this->assertContainsOnly('array', $periodes);
+        $this->assertContainsOnlyArray($periodes);
 
         // Le magasin « database » sérialise ses valeurs : le cache doit survivre à un
         // aller-retour sérialisation, sans aucun modèle Eloquent ni Collection.

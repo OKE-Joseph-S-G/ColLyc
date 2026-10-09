@@ -124,9 +124,7 @@ class CompteParentTest extends TestCase
 
         // Sans rattachement à l'école, le périmètre du parent vide ses
         // lectures : il se connectait et ne voyait toujours rien.
-        $rep = $this->withToken($jeton)->getJson('/api/v1/espace/enfants');
-        file_put_contents('C:/Users/Joseph/AppData/Local/Temp/opencode/d2.json', json_encode([$rep->status(), $rep->json()]), FILE_APPEND);
-        $reponse = $rep->assertOk();
+        $reponse = $this->withToken($jeton)->getJson('/api/v1/espace/enfants')->assertOk();
 
         $this->assertCount(1, $reponse->json('data'));
         $this->assertSame('BOSSO', $reponse->json('data.0.nom'));

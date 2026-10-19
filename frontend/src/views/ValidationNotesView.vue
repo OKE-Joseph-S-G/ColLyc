@@ -1,17 +1,17 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { api } from '../services/api.js'
+import { api, apiFichierUrl } from '../services/api.js'
 import { toastSucces, toastErreur } from '../stores/toasts.js'
 import UiModal from '../components/ui/UiModal.vue'
-import { ClipboardCheck, Loader2, RefreshCw, TrendingUp, AlertTriangle, CheckCircle2, XCircle } from '@lucide/vue'
+import { ClipboardCheck, Loader2, RefreshCw, TrendingUp, TrendingDown, AlertTriangle, CheckCircle2, XCircle, Paperclip, ExternalLink } from '@lucide/vue'
 
 /**
  * File d'attente de validation direction.
  *
- * Une hausse de plus de +2 points sur la dernière note d'une même matière est
- * mise en attente : la note existe, mais elle n'entre dans aucun bulletin tant
- * que la direction ne s'est pas prononcée. Sans cet écran, la file reste
- * invisible et les notes y dorment éternellement.
+ * Toute modification de plus de ±2 points sur la dernière note d'une même
+ * matière (hausse ou baisse) est mise en attente : la note existe, mais elle
+ * n'entre dans aucun bulletin tant que la direction ne s'est pas prononcée.
+ * Sans cet écran, la file reste invisible et les notes y dorment éternellement.
  */
 const notes = ref([])
 const chargement = ref(true)
@@ -51,6 +51,18 @@ function formatNote (valeur) {
   return Number(valeur).toLocaleString('fr-FR')
 }
 
+function estBaisse (n) {
+  return n.hausse !== null && Number(n.hausse) < 0
+}
+
+async function ouvrirFichier (piece) {
+  try {
+    window.open(await apiFichierUrl(piece.url), '_blank')
+  } catch (e) {
+    toastErreur(e.message)
+  }
+}
+
 onMounted(charger)
 </script>
 
@@ -62,9 +74,9 @@ onMounted(charger)
           <ClipboardCheck class="w-6 h-6 text-slate-400" /> Notes à valider
         </h1>
         <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Toute hausse de plus de +2 points sur la dernière note d'une même matière attend votre
-          décision. Une note validée entre dans les bulletins ; une note rejetée reste enregistrée
-          mais n'y figure jamais.
+          Toute <strong>hausse</strong> ou <strong>baisse</strong> de plus de ±2 points sur la dernière note d'une même
+          matière attend votre décision. Une note validée entre dans les bulletins ; une note rejetée reste
+          enregistrée mais n'y figure jamais.
         </p>
       </div>
       <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60" :disabled="chargement" @click="charger">
@@ -103,9 +115,15 @@ onMounted(charger)
               <span class="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-bold text-slate-700 dark:text-slate-300">
                 {{ formatNote(n.note) }} / {{ formatNote(n.note_max ?? 20) }}
               </span>
-              <span v-if="n.hausse !== null" class="inline-flex items-center gap-1 rounded-lg bg-amber-100 dark:bg-amber-500/15 px-2 py-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
-                <TrendingUp class="w-3.5 h-3.5" /> +{{ formatNote(n.hausse) }} pts
+              <span v-if="n.hausse !== null" class="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-bold"
+                :class="estBaisse(n) ? 'bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-300' : 'bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300'">
+                <TrendingDown v-if="estBaisse(n)" class="w-3.5 h-3.5" />
+                <TrendingUp v-else class="w-3.5 h-3.5" />
+                {{ n.hausse > 0 ? '+' : '' }}{{ formatNote(n.hausse) }} pts
                 <span class="font-medium opacity-70">(était {{ formatNote(n.note_precedente) }})</span>
+              </span>
+              <span v-if="n.captures?.length" class="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-bold text-slate-600 dark:text-slate-300">
+                <Paperclip class="w-3.5 h-3.5" /> {{ n.captures.length }}
               </span>
             </div>
             <p v-if="n.justificatif" class="text-xs text-slate-500 dark:text-slate-400 italic">
@@ -138,14 +156,29 @@ onMounted(charger)
             <span class="font-bold text-slate-800 dark:text-slate-200">{{ formatNote(noteOuverte.note) }} / {{ formatNote(noteOuverte.note_max ?? 20) }}</span>
           </div>
           <div v-if="noteOuverte.hausse !== null" class="flex items-center justify-between text-sm">
-            <span class="text-slate-500 dark:text-slate-400">Hausse</span>
-            <span class="font-bold text-amber-600 dark:text-amber-400">+{{ formatNote(noteOuverte.hausse) }} points</span>
+            <span class="text-slate-500 dark:text-slate-400">{{ estBaisse(noteOuverte) ? 'Baisse' : 'Hausse' }}</span>
+            <span class="font-bold" :class="estBaisse(noteOuverte) ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'">
+              {{ noteOuverte.hausse > 0 ? '+' : '' }}{{ formatNote(noteOuverte.hausse) }} points
+            </span>
           </div>
         </div>
 
         <div v-if="noteOuverte.justificatif" class="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4">
           <p class="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-1">Justificatif de l'enseignant</p>
           <p class="text-sm text-slate-700 dark:text-slate-300">{{ noteOuverte.justificatif }}</p>
+        </div>
+
+        <div v-if="noteOuverte.captures?.length" class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">Captures justificatives</p>
+          <ul class="space-y-1.5">
+            <li v-for="piece in noteOuverte.captures" :key="piece.id">
+              <button class="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400 hover:underline" @click="ouvrirFichier(piece)">
+                <Paperclip class="w-4 h-4" />
+                <span class="truncate max-w-56">{{ piece.nom ?? ('Pièce #' + piece.id) }}</span>
+                <ExternalLink class="w-3.5 h-3.5 opacity-60" />
+              </button>
+            </li>
+          </ul>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-500 dark:text-slate-400">

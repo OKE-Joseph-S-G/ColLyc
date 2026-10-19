@@ -37,6 +37,9 @@ final class ConfigurationController extends Controller
                 'fin' => $annee->date_fin?->toDateString(),
                 'actif' => $actif,
                 'statut' => $actif ? 'En cours' : 'Terminée',
+                'delai_modification_notes_semaines' => (int) ($annee->delai_modification_notes_semaines ?? 2),
+                'date_limite_modification_notes' => $annee->date_limite_modification_notes?->toDateString(),
+                'blocage_notes' => $annee->blocage_notes?->value ?? 'tous',
             ];
         })->values();
 

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\BlocageNotes;
 use App\Models\Concerns\AppartientAUnEtablissement;
 use Database\Factories\AnneeScolaireFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -20,6 +21,9 @@ class AnneeScolaire extends Model
         'libelle',
         'date_debut',
         'date_fin',
+        'delai_modification_notes_semaines',
+        'date_limite_modification_notes',
+        'blocage_notes',
         'active',
     ];
 
@@ -58,6 +62,9 @@ class AnneeScolaire extends Model
         return [
             'date_debut' => 'date',
             'date_fin' => 'date',
+            'delai_modification_notes_semaines' => 'integer',
+            'date_limite_modification_notes' => 'date',
+            'blocage_notes' => BlocageNotes::class,
             'active' => 'boolean',
         ];
     }

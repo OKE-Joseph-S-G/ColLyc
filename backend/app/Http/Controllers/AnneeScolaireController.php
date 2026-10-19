@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\BlocageNotes;
 use App\Models\AnneeScolaire;
 use App\Services\NotificationService;
 use Carbon\Carbon;
@@ -75,6 +76,10 @@ final class AnneeScolaireController extends Controller
             'date_debut' => ['nullable', 'date'],
             'date_fin' => ['nullable', 'date', 'after_or_equal:date_debut'],
             'active' => ['nullable', 'boolean'],
+            // Réglages de modification des notes (gérés par la direction).
+            'delai_modification_notes_semaines' => ['nullable', 'integer', 'min:0', 'max:52'],
+            'date_limite_modification_notes' => ['nullable', 'date'],
+            'blocage_notes' => ['nullable', Rule::enum(BlocageNotes::class)],
         ]);
 
         if (array_key_exists('active', $valides)) {
@@ -157,6 +162,10 @@ final class AnneeScolaireController extends Controller
             'libelle' => $annee->libelle,
             'debut' => $annee->date_debut?->toDateString(),
             'fin' => $annee->date_fin?->toDateString(),
+            'delai_modification_notes_semaines' => (int) $annee->delai_modification_notes_semaines,
+            'date_limite_modification_notes' => $annee->date_limite_modification_notes?->toDateString(),
+            'blocage_notes' => ($annee->blocage_notes ?? BlocageNotes::Tous)->value,
+            'blocage_notes_label' => ($annee->blocage_notes ?? BlocageNotes::Tous)->label(),
             'actif' => $annee->active,
             'statut' => $annee->active ? 'En cours' : 'Terminée',
         ];

@@ -236,7 +236,15 @@ async function creerAnnee () {
 
 const editionAnneeOuvert = ref(false)
 const anneeEnEdition = ref(null)
-const editionAnnee = reactive({ libelle: '', debut: '', fin: '', statut: 'Terminée' })
+const editionAnnee = reactive({
+  libelle: '',
+  debut: '',
+  fin: '',
+  statut: 'Terminée',
+  delai_modification_notes_semaines: 2,
+  date_limite_modification_notes: '',
+  blocage_notes: 'tous',
+})
 const enEditionAnnee = ref(false)
 
 function ouvrirEditionAnnee (promo) {
@@ -245,6 +253,9 @@ function ouvrirEditionAnnee (promo) {
   editionAnnee.debut = promo.debut || ''
   editionAnnee.fin = promo.fin || ''
   editionAnnee.statut = promo.statut
+  editionAnnee.delai_modification_notes_semaines = promo.delai_modification_notes_semaines ?? 2
+  editionAnnee.date_limite_modification_notes = promo.date_limite_modification_notes || ''
+  editionAnnee.blocage_notes = promo.blocage_notes || 'tous'
   editionAnneeOuvert.value = true
 }
 
@@ -259,6 +270,10 @@ async function editerAnnee () {
     if (editionAnnee.debut) corps.date_debut = editionAnnee.debut
     if (editionAnnee.fin) corps.date_fin = editionAnnee.fin
     corps.active = editionAnnee.statut === 'En cours'
+    // Réglages du cadre de modification des notes.
+    corps.delai_modification_notes_semaines = Number(editionAnnee.delai_modification_notes_semaines) || 0
+    corps.date_limite_modification_notes = editionAnnee.date_limite_modification_notes || null
+    corps.blocage_notes = editionAnnee.blocage_notes
     const res = await api.put(`/annees-scolaires/${anneeEnEdition.value.id}`, corps)
     toastSucces(res.message || 'Année scolaire mise à jour.')
     editionAnneeOuvert.value = false
@@ -717,6 +732,36 @@ async function editerAnnee () {
             </select>
             <p class="text-xs text-slate-400 dark:text-slate-500">Passer à « En cours » désactive automatiquement les autres années.</p>
           </div>
+
+          <div class="sm:col-span-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <h3 class="text-sm font-black text-slate-900 dark:text-white mb-1">Cadre de modification des notes</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Contrôle la fenêtre pendant laquelle un enseignant peut corriger une note déjà saisie.</p>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Délai après saisie (semaines)</label>
+            <input v-model.number="editionAnnee.delai_modification_notes_semaines" type="number" min="0" max="52"
+              class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm dark:text-white outline-none transition-all focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500">
+            <p class="text-xs text-slate-400 dark:text-slate-500">0 = pas de limite relative.</p>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Date limite absolue (optionnelle)</label>
+            <input v-model="editionAnnee.date_limite_modification_notes" type="date"
+              class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm dark:text-white outline-none transition-all focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500">
+            <p class="text-xs text-slate-400 dark:text-slate-500">Garde-fou : au-delà, plus aucune modification.</p>
+          </div>
+
+          <div class="sm:col-span-2 space-y-1.5">
+            <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Qui est bloqué hors délai ?</label>
+            <select v-model="editionAnnee.blocage_notes"
+              class="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm dark:text-white outline-none transition-all">
+              <option value="tous">Tout le monde (enseignants et direction)</option>
+              <option value="enseignants">Enseignants uniquement (la direction garde la main)</option>
+              <option value="aucun">Personne (jamais de verrouillage)</option>
+            </select>
+          </div>
+
           <div class="sm:col-span-2 flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
             <button type="button" @click="editionAnneeOuvert = false" class="px-5 py-2.5 text-sm font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors">Annuler</button>
             <button type="submit" :disabled="enEditionAnnee" class="rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white px-6 py-2.5 text-sm font-bold disabled:opacity-60 transition-all inline-flex items-center gap-2">

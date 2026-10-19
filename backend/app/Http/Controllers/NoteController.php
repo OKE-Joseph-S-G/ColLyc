@@ -7,11 +7,16 @@ use App\Enums\Role;
 use App\Models\Evaluation;
 use App\Models\Inscription;
 use App\Models\Note;
+use App\Models\NoteJustificatif;
 use App\Rules\JourDeCours;
 use App\Services\AccesEnseignantService;
+use App\Services\ModificationNotesService;
 use App\Services\NoteSecuriteService;
+use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -20,6 +25,8 @@ final class NoteController extends Controller
     public function __construct(
         private readonly AccesEnseignantService $accesEnseignant,
         private readonly NoteSecuriteService $securite,
+        private readonly ModificationNotesService $fenetre,
+        private readonly NotificationService $notifications,
     ) {}
 
     /**
@@ -49,11 +56,18 @@ final class NoteController extends Controller
             'notes.*.valeur' => ['nullable', 'numeric', 'min:0', 'max:'.$evaluation->note_max],
             'notes.*.absent' => ['nullable', 'boolean'],
             'notes.*.justificatif' => ['nullable', 'string', 'max:2000'],
+            // Pièce visuelle (photo de la feuille d'interro/devoir, scan, PDF) :
+            // exigée dès qu'une hausse ou une baisse dépasse ±2 points.
+            'captures' => ['nullable', 'array'],
+            'captures.*' => ['file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
         ]);
 
         $noteMax = (float) $evaluation->note_max;
         $classeMatiereId = $evaluation->classeMatiere->getKey();
         $trimestreId = $evaluation->trimestre_id;
+        $exempteDeSeuil = $this->directionExemptee($request);
+        $enAttente = 0;
+        $pieceRequise = false;
 
         foreach ($donnees['notes'] as $index => $note) {
             $estAbsent = (bool) ($note['absent'] ?? false);
@@ -65,8 +79,10 @@ final class NoteController extends Controller
                 ]);
             }
 
+            $this->fenetre->assurerModificationAutorisee($evaluation, $request->user(), (int) $note['inscription_id']);
+
             $controle = $estAbsent
-                ? ['statut' => NoteStatut::Validee, 'note_precedente' => null, 'justificatif' => null]
+                ? ['statut' => NoteStatut::Validee, 'note_precedente' => null, 'justificatif' => null, 'necessite_piece' => false]
                 : $this->securite->controlesHausse(
                     (int) $note['inscription_id'],
                     $classeMatiereId,
@@ -74,9 +90,10 @@ final class NoteController extends Controller
                     $valeur,
                     $note['justificatif'] ?? null,
                     $evaluation->getKey(),
+                    $exempteDeSeuil,
                 );
 
-            Note::query()->updateOrCreate(
+            $noteEnregistree = Note::query()->updateOrCreate(
                 [
                     'evaluation_id' => $evaluation->getKey(),
                     'inscription_id' => $note['inscription_id'],
@@ -89,11 +106,40 @@ final class NoteController extends Controller
                     'statut' => $controle['statut']->value,
                 ],
             );
+
+            if ($controle['necessite_piece']) {
+                $pieceRequise = true;
+            }
+
+            if (! $estAbsent && $controle['statut'] === NoteStatut::EnAttente) {
+                $enAttente++;
+            }
+        }
+
+        // La pièce est enregistrée une fois pour toute l'évaluation : une feuille
+        // d'interro scannée couvre tous les élèves dont la note a été corrigée.
+        if ($pieceRequise && empty($request->file('captures'))) {
+            throw ValidationException::withMessages([
+                'captures' => 'Une capture de la feuille d\'interro ou du devoir est obligatoire (hausse ou baisse de plus de ±2 points).',
+            ]);
+        }
+
+        if (! empty($request->file('captures'))) {
+            $this->enregistrerCaptures($request, $evaluation);
+        }
+
+        if ($enAttente > 0) {
+            $this->notifierNoteEnAttente($evaluation, $enAttente);
         }
 
         return response()->json([
-            'message' => 'Notes enregistrées.',
+            'message' => $enAttente > 0
+                ? 'Notes enregistrées. '.$enAttente.' note(s) en attente de validation direction.'
+                : 'Notes enregistrées.',
             'total_notes' => count($donnees['notes']),
+            'en_attente' => $enAttente,
+            'pieces_requises' => $pieceRequise,
+            'captures' => $this->capturesDe($evaluation)->count(),
         ]);
     }
 
@@ -110,6 +156,8 @@ final class NoteController extends Controller
 
         $request->validate([
             'fichier' => ['required', 'file', 'max:2048', 'mimes:csv,txt'],
+            'captures' => ['nullable', 'array'],
+            'captures.*' => ['file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
         ]);
 
         $contenu = file_get_contents($request->file('fichier')->getRealPath());
@@ -138,9 +186,12 @@ final class NoteController extends Controller
         $noteMax = (float) $evaluation->note_max;
         $classeMatiereId = $evaluation->classeMatiere->getKey();
         $trimestreId = $evaluation->trimestre_id;
+        $exempteDeSeuil = $this->directionExemptee($request);
         $importees = [];
         $absents = [];
         $ignores = [];
+        $enAttente = 0;
+        $pieceRequise = false;
 
         $ligne = 1;
         while (($donnees = fgetcsv($fichier, 1000, $separateur)) !== false) {
@@ -183,14 +234,18 @@ final class NoteController extends Controller
             $valeurFloat = (float) $valeurNumerique;
 
             try {
-                $controle = $this->securite->controlesHausse($inscriptionId, $classeMatiereId, $trimestreId, $valeurFloat, $justificatif, $evaluation->getKey());
-            } catch (ValidationException) {
-                $ignores[] = "Ligne {$ligne} : matricule « {$matricule} » — hausse > +2 sans justificatif.";
+                $this->fenetre->assurerModificationAutorisee($evaluation, $request->user(), $inscriptionId);
+                $controle = $this->securite->controlesHausse($inscriptionId, $classeMatiereId, $trimestreId, $valeurFloat, $justificatif, $evaluation->getKey(), $exempteDeSeuil);
+            } catch (ValidationException $e) {
+                $raison = $e->validator->errors()->first('date_limite');
+                $ignores[] = $raison !== ''
+                    ? "Ligne {$ligne} : matricule « {$matricule} » — {$raison}"
+                    : "Ligne {$ligne} : matricule « {$matricule} » — hausse/baisse > ±2 sans justificatif.";
 
                 continue;
             }
 
-            Note::query()->updateOrCreate(
+            $noteEnregistree = Note::query()->updateOrCreate(
                 ['evaluation_id' => $evaluation->getKey(), 'inscription_id' => $inscriptionId],
                 [
                     'valeur' => $valeurFloat,
@@ -201,14 +256,36 @@ final class NoteController extends Controller
                 ],
             );
             $importees[] = $matricule;
+
+            if ($controle['statut'] === NoteStatut::EnAttente) {
+                $enAttente++;
+            }
+
+            if ($controle['necessite_piece']) {
+                $pieceRequise = true;
+            }
         }
 
         fclose($fichier);
+
+        if ($pieceRequise && empty($request->file('captures'))) {
+            throw ValidationException::withMessages([
+                'captures' => 'Une capture de la feuille d\'interro ou du devoir est obligatoire (hausse ou baisse de plus de ±2 points).',
+            ]);
+        }
+
+        if (! empty($request->file('captures'))) {
+            $this->enregistrerCaptures($request, $evaluation);
+        }
 
         if ($importees === [] && $absents === [] && $ignores !== []) {
             return response()->json([
                 'message' => 'Aucune note n\'a pu être importée. '.implode(' ', array_slice($ignores, 0, 3)),
             ], 422);
+        }
+
+        if ($enAttente > 0) {
+            $this->notifierNoteEnAttente($evaluation, $enAttente);
         }
 
         return response()->json([
@@ -217,6 +294,9 @@ final class NoteController extends Controller
                 : count($absents).' absence(s) enregistrée(s).',
             'importees' => count($importees),
             'absents' => count($absents),
+            'en_attente' => $enAttente,
+            'pieces_requises' => $pieceRequise,
+            'captures' => $this->capturesDe($evaluation)->count(),
             'ignores' => $ignores,
         ]);
     }
@@ -248,11 +328,30 @@ final class NoteController extends Controller
                 'note_precedente' => $note->note_precedente !== null ? (float) $note->note_precedente : null,
                 'hausse' => $note->note_precedente !== null ? round((float) $note->valeur - (float) $note->note_precedente, 2) : null,
                 'justificatif' => $note->justificatif,
+                'captures' => $this->capturesDe($note->evaluation)->map(fn (NoteJustificatif $piece): array => [
+                    'id' => $piece->getKey(),
+                    'nom' => $piece->nom_original,
+                    'mime' => $piece->mime,
+                    'url' => '/notes/justificatifs/'.$piece->getKey(),
+                ])->values(),
                 'date_evaluation' => $note->evaluation?->date_evaluation?->toDateString(),
             ])
             ->values();
 
         return response()->json(['data' => $notes]);
+    }
+
+    /** Sert une pièce justificative de note (disque privé) à la direction autorisée. */
+    public function justificatif(NoteJustificatif $justificatif)
+    {
+        abort_unless($justificatif->estPresent(), 404, 'Pièce justificative introuvable.');
+
+        return Storage::disk('local')->response(
+            $justificatif->chemin,
+            $justificatif->nom_original ?? ('justificatif-'.$justificatif->getKey()),
+            [],
+            'inline',
+        );
     }
 
     /** Validation direction : la note en attente entre enfin dans les bulletins. */
@@ -287,12 +386,98 @@ final class NoteController extends Controller
         if ($user?->hasRole(Role::Enseignant)) {
             $enseignant = $this->accesEnseignant->enseignantDe($user);
 
-            $appartientAuProf = $enseignant !== null && $evaluation->classeMatiere?->enseignant_id === $enseignant->getKey();
+            $appartientAuProf = $enseignant !== null && (int) $evaluation->classeMatiere?->enseignant_id === (int) $enseignant->getKey();
 
             if ($appartientAuProf === false) {
                 abort(403, 'Vous ne pouvez saisir des notes que pour vos matières.');
             }
         }
+    }
+
+    /**
+     * Directeur, censeur et super admin ne sont pas soumis au seuil du +2 : leur
+     * saisie vaut validation (la note est directement « validee »).
+     */
+    private function directionExemptee(Request $request): bool
+    {
+        $user = $request->user();
+
+        return $user !== null && (
+            $user->hasRole(Role::Directeur)
+            || $user->hasRole(Role::Censeur)
+            || $user->hasRole(Role::SuperAdmin)
+        );
+    }
+
+    /**
+     * Prévient la direction (cloche + e-mail) qu'une ou plusieurs notes d'une
+     * évaluation attendent sa validation (hausse/baisse de plus de ±2 points).
+     */
+    private function notifierNoteEnAttente(Evaluation $evaluation, int $nombre): void
+    {
+        $evaluation->loadMissing(['classeMatiere.matiere:id,code,nom', 'classeMatiere.classe:id,nom']);
+
+        $matiere = $evaluation->classeMatiere?->matiere?->nom ?? 'matière inconnue';
+        $classe = $evaluation->classeMatiere?->classe?->nom ?? 'classe inconnue';
+        $titre = $evaluation->titre ?? 'Évaluation #'.$evaluation->getKey();
+
+        $this->notifications->notifierDirection(
+            'Notes en attente de validation',
+            sprintf(
+                '%d note(s) de %s en %s (%s) attendent validation : écart supérieur à ±2 points.',
+                $nombre,
+                $classe,
+                $matiere,
+                $titre,
+            ),
+            'clipboard-check',
+            'alerte',
+            [
+                'Classe' => $classe,
+                'Matière' => $matiere,
+                'Évaluation' => $titre,
+                'Notes concernées' => $nombre,
+            ],
+        );
+    }
+
+    /**
+     * Enregistre les pièces visuelles déposées pour une évaluation (photos de la
+     * feuille d'interro/devoir, scans, PDF) sur le disque privé.
+     */
+    private function enregistrerCaptures(Request $request, Evaluation $evaluation): void
+    {
+        foreach ($request->file('captures') ?? [] as $fichier) {
+            $chemin = $fichier->store('note-justificatifs', 'local');
+
+            if (! $chemin) {
+                throw ValidationException::withMessages([
+                    'captures' => 'Impossible d\'enregistrer la capture. Réessayez.',
+                ]);
+            }
+
+            NoteJustificatif::query()->create([
+                'evaluation_id' => $evaluation->getKey(),
+                'depose_par' => $request->user()?->getKey(),
+                'chemin' => $chemin,
+                'nom_original' => $fichier->getClientOriginalName(),
+                'mime' => $fichier->getClientMimeType(),
+                'taille' => $fichier->getSize(),
+            ]);
+        }
+    }
+
+    /** @return Collection<int, NoteJustificatif> */
+    private function capturesDe(?Evaluation $evaluation)
+    {
+        if ($evaluation === null) {
+            return collect();
+        }
+
+        return NoteJustificatif::query()
+            ->where('evaluation_id', $evaluation->getKey())
+            ->orderBy('id')
+            ->get();
     }
 
     /**

@@ -378,6 +378,7 @@ Route::prefix('v1')->group(function (): void {
             // Validation direction : notes justifiées en attente (> +2 points)
             Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value)->group(function (): void {
                 Route::get('notes/en-attente', [NoteController::class, 'enAttente']);
+                Route::get('notes/justificatifs/{justificatif}', [NoteController::class, 'justificatif']);
                 Route::post('notes/{note}/valider', [NoteController::class, 'valider']);
                 Route::post('notes/{note}/rejeter', [NoteController::class, 'rejeter']);
             });

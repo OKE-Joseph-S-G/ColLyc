@@ -6,7 +6,7 @@ import { api } from '../services/api.js'
 import { apiUpload } from '../services/api.js'
 import { useAuth } from '../stores/auth.js'
 import { toastSucces, toastErreur } from '../stores/toasts.js'
-import { Save, PenTool, Plus, Loader2, CheckCircle2, Calculator, School, ClipboardList, FileSpreadsheet, UploadCloud, Download } from '@lucide/vue'
+import { Save, PenTool, Plus, Loader2, CheckCircle2, Calculator, School, ClipboardList, FileSpreadsheet, UploadCloud, Download, Paperclip, X, AlertTriangle } from '@lucide/vue'
 import UiModal from '../components/ui/UiModal.vue'
 import AlerteJourNonOuvre from '../components/AlerteJourNonOuvre.vue'
 
@@ -52,6 +52,19 @@ const importNumero = ref(1)
 const dateEvaluation = ref(new Date().toISOString().slice(0, 10))
 const rattrapage = ref(false)
 const etatJour = ref(null)
+
+const justificatif = ref('')
+const captures = ref([])
+const capturesInputRef = ref(null)
+
+function onCapturesChange (e) {
+  captures.value = Array.from(e.target.files || [])
+}
+
+function retirerCapture (index) {
+  captures.value.splice(index, 1)
+  if (capturesInputRef.value && captures.value.length === 0) capturesInputRef.value.value = ''
+}
 
 function reporterEvaluation (date) {
   dateEvaluation.value = date
@@ -219,12 +232,11 @@ async function enregistrer () {
     const trimestre = (trimestresRes.data || []).find(t => t.actif)
     if (!trimestre) throw new Error('Aucun trimestre actif.')
 
-    let totalNotes = 0
-
     const colonnes = []
     for (let i = 1; i <= nbInterros.value; i++) colonnes.push({ type: 'interrogation', numero: i, key: `int_${i}` })
     for (let i = 1; i <= nbDevoirs.value; i++) colonnes.push({ type: 'devoir', numero: i, key: `dev_${i}` })
 
+    const evaluations = []
     for (const colonne of colonnes) {
       const notesRemplies = inscriptions.value.filter(insc => {
         const v = notes.value[insc.id]?.[colonne.key]
@@ -241,23 +253,44 @@ async function enregistrer () {
         date_evaluation: dateEvaluation.value,
         rattrapage: rattrapage.value,
       })
-      const evaluationId = evaluationRes.data?.id ?? evaluationRes.id
-
-      const payload = notesRemplies.map(insc => ({
-        inscription_id: insc.id,
-        valeur: Number(notes.value[insc.id][colonne.key]),
-      }))
-
-      await api.post(`/evaluations/${evaluationId}/notes`, { notes: payload })
-      totalNotes += payload.length
+      evaluations.push({
+        id: evaluationRes.data?.id ?? evaluationRes.id,
+        payload: notesRemplies.map(insc => ({
+          inscription_id: insc.id,
+          valeur: Number(notes.value[insc.id][colonne.key]),
+          ...(justificatif.value.trim() ? { justificatif: justificatif.value.trim() } : {}),
+        })),
+      })
     }
 
-    if (totalNotes === 0) {
+    if (evaluations.length === 0) {
       toastErreur('Aucune note à enregistrer.')
       return
     }
 
-    toastSucces(`${totalNotes} note(s) enregistrée(s) dans ${colonnes.length} évaluation(s) — ${matiereActive.value?.nom}.`)
+    let totalNotes = 0
+    let totalEnAttente = 0
+    for (const evaluation of evaluations) {
+      const fd = new FormData()
+      evaluation.payload.forEach((note, i) => {
+        fd.append(`notes[${i}][inscription_id]`, note.inscription_id)
+        fd.append(`notes[${i}][valeur]`, note.valeur)
+        if (note.justificatif !== undefined) fd.append(`notes[${i}][justificatif]`, note.justificatif)
+      })
+      captures.value.forEach(file => fd.append('captures[]', file))
+
+      const res = await apiUpload(`/evaluations/${evaluation.id}/notes`, fd)
+      totalNotes += evaluation.payload.length
+      totalEnAttente += Number(res.en_attente ?? 0)
+    }
+
+    const message = totalEnAttente > 0
+      ? `${totalNotes} note(s) enregistrée(s) dans ${evaluations.length} évaluation(s) — ${totalEnAttente} en attente de validation direction.`
+      : `${totalNotes} note(s) enregistrée(s) dans ${evaluations.length} évaluation(s) — ${matiereActive.value?.nom}.`
+    toastSucces(message)
+    justificatif.value = ''
+    captures.value = []
+    if (capturesInputRef.value) capturesInputRef.value.value = ''
   } catch (e) { toastErreur(e.message) } finally { enCours.value = false }
 }
 
@@ -306,6 +339,7 @@ async function soumettreImport () {
 
     const fd = new FormData()
     fd.append('fichier', fichierCsv.value)
+    captures.value.forEach(file => fd.append('captures[]', file))
     const res = await apiUpload(`/evaluations/${evaluationId}/notes/import`, fd)
     resultatsImport.value = res
     toastSucces(res.message)
@@ -626,6 +660,44 @@ onMounted(async () => {
         </div>
 
         <div class="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/30 space-y-3">
+          <div class="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/40 dark:bg-amber-500/[0.04] p-4 space-y-3">
+            <div class="flex items-start gap-2">
+              <AlertTriangle class="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
+              <p class="text-xs text-amber-800 dark:text-amber-300 font-medium">
+                Une hausse ou une baisse de plus de ±2 points exige un justificatif écrit <strong>et</strong> une capture
+                (photo de la feuille d'interro/devoir, scan ou PDF). La note passe alors en validation direction.
+              </p>
+            </div>
+            <div class="space-y-1.5">
+              <label for="note-justificatif" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Justificatif (texte)</label>
+              <textarea
+                id="note-justificatif"
+                v-model="justificatif"
+                rows="2"
+                maxlength="2000"
+                placeholder="Ex : révision complète, erreur de report corrigée…"
+                class="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 resize-none"
+              ></textarea>
+            </div>
+            <div class="space-y-2">
+              <input ref="capturesInputRef" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple class="hidden" @change="onCapturesChange" />
+              <button type="button" @click="capturesInputRef?.click()"
+                class="inline-flex items-center gap-2 px-3 py-2 rounded-xl border-2 border-dashed border-amber-300 dark:border-amber-500/40 bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-300 text-xs font-black hover:border-amber-400 transition-all">
+                <Paperclip class="w-3.5 h-3.5" />
+                {{ captures.length ? 'Ajouter / remplacer des captures' : 'Joindre une ou plusieurs captures' }}
+              </button>
+              <ul v-if="captures.length" class="flex flex-wrap gap-2">
+                <li v-for="(f, idx) in captures" :key="idx" class="inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <Paperclip class="w-3 h-3" />
+                  <span class="max-w-40 truncate">{{ f.name }}</span>
+                  <button type="button" @click="retirerCapture(idx)" class="text-slate-400 hover:text-red-500 transition-colors">
+                    <X class="w-3 h-3" />
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+
           <div class="flex flex-col sm:flex-row sm:items-center gap-3">
             <div class="space-y-1">
               <label for="note-date-evaluation" class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Date de l'évaluation</label>

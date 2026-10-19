@@ -10,6 +10,7 @@ use App\Models\Bulletin;
 use App\Models\Classe;
 use App\Models\ClasseMatiere;
 use App\Models\Eleve;
+use App\Models\Enseignant;
 use App\Models\Etablissement;
 use App\Models\Evaluation;
 use App\Models\Frais;
@@ -43,6 +44,30 @@ class ExportsNotesParentEtPassageTest extends TestCase
     {
         return $this->postJson('/api/v1/auth/login', [
             'email' => $this->admin->email,
+            'password' => 'password',
+        ])->json('token');
+    }
+
+    /**
+     * Connecte un ENSEIGNANT affecté à la classe-matière : lui seul est soumis
+     * au seuil du +2 (la direction en est exemptée et auto-valide).
+     */
+    private function loginEnseignant(ClasseMatiere $classeMatiere): string
+    {
+        $compte = User::factory()->create([
+            'role' => Role::Enseignant->value,
+            'etablissement_id' => EtablissementFactory::etablissementDuScenario()->id,
+        ]);
+
+        $enseignant = Enseignant::factory()->create([
+            'user_id' => $compte->id,
+            'etablissement_id' => EtablissementFactory::etablissementDuScenario()->id,
+        ]);
+
+        $classeMatiere->update(['enseignant_id' => $enseignant->id]);
+
+        return $this->postJson('/api/v1/auth/login', [
+            'email' => $compte->email,
             'password' => 'password',
         ])->json('token');
     }
@@ -116,7 +141,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
         $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
         $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
 
-        $token = $this->login();
+        $token = $this->loginEnseignant($classeMatiere);
 
         // Note initiale : 8/20 (aucune référence, pas de contrôle).
         $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
@@ -134,9 +159,10 @@ class ExportsNotesParentEtPassageTest extends TestCase
             'inscription_id' => $inscription->id,
         ]);
 
-        // Avec justificatif : la note passe en « en_attente » de validation.
-        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval2->id}/notes", [
+        // Avec justificatif ET capture : la note passe en « en_attente » de validation.
+        $this->withToken($token)->post("/api/v1/evaluations/{$eval2->id}/notes", [
             'notes' => [['inscription_id' => $inscription->id, 'valeur' => 13, 'justificatif' => 'Révision complète avant le devoir']],
+            'captures' => [UploadedFile::fake()->image('feuille-interro.jpg', 800, 600)],
         ])->assertOk();
 
         $noteId = Note::query()
@@ -152,14 +178,86 @@ class ExportsNotesParentEtPassageTest extends TestCase
         ]);
 
         // La direction voit la note en attente, puis la valide.
-        $enAttente = $this->withToken($token)->getJson('/api/v1/notes/en-attente')->assertOk()->json('data');
+        $tokenDirection = $this->login();
+        $enAttente = $this->withToken($tokenDirection)->getJson('/api/v1/notes/en-attente')->assertOk()->json('data');
         $this->assertCount(1, $enAttente);
         $this->assertSame(13.0, (float) $enAttente[0]['note']);
         $this->assertSame(8.0, (float) $enAttente[0]['note_precedente']);
         $this->assertSame(5.0, (float) $enAttente[0]['hausse']);
 
-        $this->withToken($token)->postJson("/api/v1/notes/{$noteId}/valider")->assertOk();
+        $this->withToken($tokenDirection)->postJson("/api/v1/notes/{$noteId}/valider")->assertOk();
         $this->assertDatabaseHas('notes', ['id' => $noteId, 'statut' => NoteStatut::Validee->value]);
+    }
+
+    public function test_hausse_au_dela_de_2_points_saisie_par_la_direction_est_auto_validee(): void
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'DIR-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+
+        $token = $this->login();
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 8]],
+        ])->assertOk();
+
+        // 8 -> 16 = +8, sans justificatif : le directeur auto-valide (200, statut validee).
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 16]],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('notes', [
+            'evaluation_id' => $eval2->id,
+            'inscription_id' => $inscription->id,
+            'valeur' => 16,
+            'statut' => NoteStatut::Validee->value,
+        ]);
+
+        // Aucune note en attente : la direction ne s'auto-notifie pas.
+        $enAttente = $this->withToken($token)->getJson('/api/v1/notes/en-attente')->assertOk()->json('data');
+        $this->assertCount(0, $enAttente);
+    }
+
+    public function test_hausse_en_attente_notifie_la_direction(): void
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'NOT-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+
+        $token = $this->loginEnseignant($classeMatiere);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 8]],
+        ])->assertOk();
+
+        $this->withToken($token)->post("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 13, 'justificatif' => 'Révision']],
+            'captures' => [UploadedFile::fake()->image('feuille.jpg', 800, 600)],
+        ])->assertOk();
+
+        // Le directeur a reçu une notification (cloche) : au moins une ligne en base.
+        $this->assertDatabaseCount('notifications', 1);
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $this->admin->id,
+        ]);
     }
 
     public function test_import_csv_rejette_une_hausse_non_justifiee(): void
@@ -176,7 +274,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
         $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
         $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'devoir', 'numero' => 1, 'note_max' => 20]);
 
-        $token = $this->login();
+        $token = $this->loginEnseignant($classeMatiere);
 
         $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
             'notes' => [['inscription_id' => $inscription->id, 'valeur' => 7]],
@@ -194,11 +292,12 @@ class ExportsNotesParentEtPassageTest extends TestCase
         $this->assertStringContainsString('Aucune note', $reponse['message']);
         $this->assertSame(1, $inscription->notes()->count());
 
-        // Avec l'encodage CSV à 3 colonnes (justificatif), la note passe en attente.
+        // Avec l'encodage CSV à 3 colonnes (justificatif) + capture, la note passe en attente.
         $csv2 = "matricule;valeur;justificatif\nCSV-001;16;RAS\n";
         $this->withToken($token)
             ->post("/api/v1/evaluations/{$eval2->id}/notes/import", [
                 'fichier' => UploadedFile::fake()->createWithContent('notes.csv', $csv2),
+                'captures' => [UploadedFile::fake()->image('feuille.jpg', 800, 600)],
             ])
             ->assertOk();
 
@@ -208,6 +307,188 @@ class ExportsNotesParentEtPassageTest extends TestCase
             'valeur' => 16,
             'statut' => NoteStatut::EnAttente->value,
         ]);
+    }
+
+    public function test_baisse_de_plus_de_2_points_exige_une_capture(): void
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'BAI-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+
+        $token = $this->loginEnseignant($classeMatiere);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 15]],
+        ])->assertOk();
+
+        // Baisse de 15 -> 9 (-6) sans capture : refus 422.
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 9, 'justificatif' => 'Erreur de report']],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('captures');
+
+        // Avec capture : la baisse est enregistrée en attente de validation.
+        $this->withToken($token)->post("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 9, 'justificatif' => 'Erreur de report']],
+            'captures' => [UploadedFile::fake()->image('copie.jpg', 800, 600)],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('note_justificatifs', [
+            'evaluation_id' => $eval2->id,
+        ]);
+    }
+
+    public function test_capture_obligatoire_par_evaluation_et_telechargeable(): void
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'CAP-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+
+        $token = $this->loginEnseignant($classeMatiere);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 8]],
+        ])->assertOk();
+
+        // PDF accepté comme capture au même titre qu'une image.
+        $this->withToken($token)->post("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 13, 'justificatif' => 'Scan signé']],
+            'captures' => [UploadedFile::fake()->create('feuille.pdf', 200, 'application/pdf')],
+        ])->assertOk()->assertJsonPath('captures', 1);
+
+        $pieceId = DB::table('note_justificatifs')->where('evaluation_id', $eval2->id)->value('id');
+        $this->assertNotNull($pieceId);
+
+        // La direction peut télécharger la pièce ; un enseignant n'y a pas accès.
+        $this->withToken($this->login())->getJson("/api/v1/notes/justificatifs/{$pieceId}")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+
+        $this->withToken($token)->getJson("/api/v1/notes/justificatifs/{$pieceId}")
+            ->assertForbidden();
+    }
+
+    public function test_delai_de_modification_verrouille_une_note_ancienne(): void
+    {
+        $annee = AnneeScolaire::factory()->create(['delai_modification_notes_semaines' => 2, 'blocage_notes' => 'tous']);
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'DEL-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+
+        $token = $this->loginEnseignant($classeMatiere);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 10]],
+        ])->assertOk();
+
+        // La saisie date de 3 semaines : au-delà du délai de 2 semaines.
+        DB::table('notes')
+            ->where('evaluation_id', $eval->id)
+            ->where('inscription_id', $inscription->id)
+            ->update(['created_at' => now()->subWeeks(3)]);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 11]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('date_limite');
+
+        // Dans le délai (1 semaine), la modification repasse.
+        DB::table('notes')
+            ->where('evaluation_id', $eval->id)
+            ->where('inscription_id', $inscription->id)
+            ->update(['created_at' => now()->subWeek()]);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 11]],
+        ])->assertOk();
+    }
+
+    public function test_date_limite_annuelle_verrouille_meme_dans_le_delai(): void
+    {
+        $annee = AnneeScolaire::factory()->create([
+            'delai_modification_notes_semaines' => 8,
+            'date_limite_modification_notes' => now()->subDay()->toDateString(),
+            'blocage_notes' => 'tous',
+        ]);
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'LIM-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+
+        $token = $this->loginEnseignant($classeMatiere);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 10]],
+        ])->assertOk();
+
+        // Note très récente (dans le délai de 8 semaines) mais date limite passée.
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 12]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('date_limite');
+    }
+
+    public function test_mode_blocage_enseignants_laisse_la_direction_libre_hors_delai(): void
+    {
+        $annee = AnneeScolaire::factory()->create(['delai_modification_notes_semaines' => 2, 'blocage_notes' => 'enseignants']);
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $classe = $this->classeSur(Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]), $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'MOD-001']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+
+        $tokenEnseignant = $this->loginEnseignant($classeMatiere);
+
+        $this->withToken($tokenEnseignant)->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 10]],
+        ])->assertOk();
+
+        DB::table('notes')->where('evaluation_id', $eval->id)->update(['created_at' => now()->subWeeks(3)]);
+
+        // L'enseignant est bloqué…
+        $this->withToken($tokenEnseignant)->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 11]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('date_limite');
+
+        // …mais la direction garde la main.
+        $this->withToken($this->login())->postJson("/api/v1/evaluations/{$eval->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 11]],
+        ])->assertOk();
     }
 
     public function test_parent_bloque_tant_que_les_frais_sont_impayes(): void
@@ -366,7 +647,7 @@ class ExportsNotesParentEtPassageTest extends TestCase
             'trimestre' => $trimestre,
             'classeMatiere' => $classeMatiere,
             'inscription' => $inscription,
-            'token' => $this->login(),
+            'token' => $this->loginEnseignant($classeMatiere),
         ];
     }
 

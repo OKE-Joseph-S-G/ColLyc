@@ -260,6 +260,46 @@ class ExportsNotesParentEtPassageTest extends TestCase
         ]);
     }
 
+    public function test_hausse_en_attente_ne_previent_que_la_direction_de_l_etablissement(): void
+    {
+        $annee = AnneeScolaire::factory()->create();
+        $trimestre = Trimestre::factory()->for($annee)->create(['numero' => 1]);
+        $niveau = Niveau::factory()->create(['nom' => '6ème', 'ordre' => 1]);
+        $classe = $this->classeSur($niveau, $annee, EtablissementFactory::etablissementDuScenario(), '6ème A');
+        $matiere = Matiere::factory()->create(['code' => 'FR', 'nom' => 'Français']);
+        $classeMatiere = ClasseMatiere::factory()->create(['classe_id' => $classe->id, 'matiere_id' => $matiere->id]);
+
+        $eleve = Eleve::factory()->create(['matricule' => 'NOT-002']);
+        $inscription = $this->inscrire($eleve, $classe);
+
+        $eval1 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 1, 'note_max' => 20]);
+        $eval2 = Evaluation::factory()->for($classeMatiere)->create(['trimestre_id' => $trimestre->id, 'type' => 'interrogation', 'numero' => 2, 'note_max' => 20]);
+
+        // Ni la plateforme, ni la direction d'un autre collège : une note à
+        // valider est une affaire interne à l'établissement concerné.
+        $adminPlateforme = User::factory()->create(['role' => Role::SuperAdmin->value, 'etablissement_id' => null]);
+        $directionAutreEcole = User::factory()->create([
+            'role' => Role::Directeur->value,
+            'etablissement_id' => Etablissement::factory()->create()->id,
+        ]);
+
+        $token = $this->loginEnseignant($classeMatiere);
+
+        $this->withToken($token)->postJson("/api/v1/evaluations/{$eval1->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 8]],
+        ])->assertOk();
+
+        $this->withToken($token)->post("/api/v1/evaluations/{$eval2->id}/notes", [
+            'notes' => [['inscription_id' => $inscription->id, 'valeur' => 13, 'justificatif' => 'Révision']],
+            'captures' => [UploadedFile::fake()->image('feuille.jpg', 800, 600)],
+        ])->assertOk();
+
+        $this->assertDatabaseCount('notifications', 1);
+        $this->assertDatabaseHas('notifications', ['notifiable_id' => $this->admin->id]);
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $adminPlateforme->id]);
+        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $directionAutreEcole->id]);
+    }
+
     public function test_import_csv_rejette_une_hausse_non_justifiee(): void
     {
         $annee = AnneeScolaire::factory()->create();

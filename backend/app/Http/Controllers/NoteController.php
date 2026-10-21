@@ -410,18 +410,31 @@ final class NoteController extends Controller
     }
 
     /**
-     * Prévient la direction (cloche + e-mail) qu'une ou plusieurs notes d'une
+     * Prévient la direction de l'école concernée qu'une ou plusieurs notes d'une
      * évaluation attendent sa validation (hausse/baisse de plus de ±2 points).
+     *
+     * La cible est l'école de la classe, pas toutes les directions : une note
+     * qui attend sa validation est une affaire interne à l'établissement, et la
+     * plateforme n'a rien à y faire.
      */
     private function notifierNoteEnAttente(Evaluation $evaluation, int $nombre): void
     {
-        $evaluation->loadMissing(['classeMatiere.matiere:id,code,nom', 'classeMatiere.classe:id,nom']);
+        $evaluation->loadMissing([
+            'classeMatiere.matiere:id,code,nom',
+            'classeMatiere.classe:id,nom,etablissement_id',
+        ]);
 
         $matiere = $evaluation->classeMatiere?->matiere?->nom ?? 'matière inconnue';
         $classe = $evaluation->classeMatiere?->classe?->nom ?? 'classe inconnue';
         $titre = $evaluation->titre ?? 'Évaluation #'.$evaluation->getKey();
+        $etablissementId = $evaluation->classeMatiere?->classe?->etablissement_id;
 
-        $this->notifications->notifierDirection(
+        if ($etablissementId === null) {
+            return;
+        }
+
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $etablissementId,
             'Notes en attente de validation',
             sprintf(
                 '%d note(s) de %s en %s (%s) attendent validation : écart supérieur à ±2 points.',

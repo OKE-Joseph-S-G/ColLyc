@@ -36,6 +36,8 @@ class Etablissement extends Model
         'plan',
         'essai_jusqua',
         'abonnement_jusqua',
+        'chariow_customer_id',
+        'chariow_customer_email',
     ];
 
     /**
@@ -101,6 +103,30 @@ class Etablissement extends Model
     public function paiementsAbonnement(): HasMany
     {
         return $this->hasMany(PaiementAbonnement::class)->latest('id');
+    }
+
+    /**
+     * Tentatives de paiement en ligne Chariow, de la plus récente à la plus
+     * ancienne : ce qui a été proposé à l'école, et ce qui a été payé.
+     *
+     * @return HasMany<ChariowCheckout, $this>
+     */
+    public function chariowCheckouts(): HasMany
+    {
+        return $this->hasMany(ChariowCheckout::class)->latest('id');
+    }
+
+    /**
+     * Licences Chariow de l'école, de la plus récente à la plus ancienne.
+     *
+     * Une école peut avoir acheté plusieurs fois : chaque licence correspond
+     * à un achat, et la plus récente est celle qui fait foi.
+     *
+     * @return HasMany<ChariowLicence, $this>
+     */
+    public function chariowLicences(): HasMany
+    {
+        return $this->hasMany(ChariowLicence::class)->latest('id');
     }
 
     /**

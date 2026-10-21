@@ -9,6 +9,8 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BulletinController;
 use App\Http\Controllers\CahierTexteController;
 use App\Http\Controllers\CalendrierScolaireController;
+use App\Http\Controllers\ChariowCheckoutController;
+use App\Http\Controllers\ChariowWebhookController;
 use App\Http\Controllers\ClasseController;
 use App\Http\Controllers\ClassementController;
 use App\Http\Controllers\CompteEcoleController;
@@ -59,6 +61,13 @@ Route::prefix('v1')->group(function (): void {
     // comptes. Cinq par minute et par IP suffisent largement à un vrai directeur
     // qui se trompe de champ, et pas assez pour remplir la base de clients vides.
     Route::post('inscription-ecole', [InscriptionEcoleController::class, 'store'])->middleware('throttle:5,1');
+
+    // --- Pulse Chariow (webhook de vente) ---
+    // Route publique : Chariow poste sans session. Le contrôle repose sur la
+    // signature HMAC du corps brut et l'idempotence par identifiant de
+    // livraison, pas sur l'authentification. Le throttle borne un éventuel
+    // bombardement de l'URL publique.
+    Route::post('webhooks/chariow', [ChariowWebhookController::class, 'recevoir'])->middleware('throttle:60,1');
 
     Route::middleware(['auth:sanctum', 'mot-de-passe-change', 'abonnement'])->group(function (): void {
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
@@ -159,6 +168,14 @@ Route::prefix('v1')->group(function (): void {
             Route::get('support/reabonnement', [ReabonnementController::class, 'demandes']);
             Route::post('support/reabonnement', [ReabonnementController::class, 'stocker']);
             Route::get('support/reabonnement/{demande}/preuve', [ReabonnementController::class, 'preuve']);
+
+            // Paiement en ligne (Chariow) : alternative au virement. Ouvre un
+            // paiement et suit son aboutissement ; l'activation vient du Pulse.
+            Route::get('support/paiement-en-ligne', [ChariowCheckoutController::class, 'index']);
+            Route::post('support/paiement-en-ligne', [ChariowCheckoutController::class, 'ouvrir']);
+
+            // Licence en cours : la clé que l'école présente et son état.
+            Route::get('support/licence', [ChariowCheckoutController::class, 'licence']);
         });
 
         // --- Comptes d'administration de l'école (création du censeur) ---

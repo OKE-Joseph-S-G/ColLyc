@@ -8,6 +8,7 @@ use App\Enums\StatutDemandeReabonnement;
 use App\Http\Resources\DemandeReabonnementResource;
 use App\Models\CoordonneeDepot;
 use App\Models\DemandeReabonnement;
+use App\Services\ChariowCheckoutService;
 use App\Services\FacturationAbonnement;
 use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
@@ -36,6 +37,7 @@ final class ReabonnementController extends Controller
     public function __construct(
         private readonly NotificationService $notifications,
         private readonly FacturationAbonnement $facturation,
+        private readonly ChariowCheckoutService $checkouts,
     ) {}
 
     /**
@@ -48,7 +50,24 @@ final class ReabonnementController extends Controller
     {
         $plans = collect(PlanColLyc::cases())
             ->filter(fn (PlanColLyc $plan): bool => ($plan->prixMensuelFcfa() ?? 0) > 0)
-            ->map(fn (PlanColLyc $plan): array => $plan->offre())
+            ->map(function (PlanColLyc $plan): array {
+                $offre = $plan->offre();
+
+                // Le paiement en ligne n'est proposé que pour les périodes dont
+                // le produit Chariow existe. L'écran n'affiche ainsi jamais un
+                // bouton qui échouerait à l'ouverture, et sait dire, pour un
+                // plan donné, quelle période est réellement payable en ligne.
+                $periodesPayables = collect(PeriodeFacturation::cases())
+                    ->filter(fn (PeriodeFacturation $periode): bool => $this->checkouts->planVendableEnLigne($plan, $periode))
+                    ->map(fn (PeriodeFacturation $periode): string => $periode->value)
+                    ->values()
+                    ->all();
+
+                $offre['chariow_disponible'] = $periodesPayables !== [];
+                $offre['chariow_periodes'] = $periodesPayables;
+
+                return $offre;
+            })
             ->values();
 
         $periodes = array_map(

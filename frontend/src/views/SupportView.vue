@@ -36,6 +36,16 @@ const form = reactive({ plan: '', periode: 'mensuel', mode_paiement: 'mobile_mon
 const capture = ref(null)
 const captureApercu = ref('')
 
+// --- Paiement en ligne (Chariow) -----------------------------------------
+const paiementEnLigne = ref(false)
+const erreurPaiementEnLigne = ref('')
+const checkoutsEnLigne = ref([])
+
+// --- Licence Chariow en cours ----------------------------------------------
+// La clé n'arrive qu'avec les événements de licence de Chariow : elle peut
+// donc être absente, ce qui n'est pas une erreur.
+const licence = ref(null)
+
 const STATUTS = {
   ouvert: { label: 'Ouvert', classe: 'bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400' },
   en_cours: { label: 'En cours', classe: 'bg-blue-100 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400' },
@@ -84,6 +94,23 @@ const peutEnvoyer = computed(() => Boolean(form.plan)
 
 /** Ce que le plan autorise : affiché avant le versement, jamais après. */
 const plafondPlanChoisi = computed(() => planChoisi.value?.plafond_eleves ?? null)
+
+/**
+ * Le plan et la période choisis peuvent-ils être réglés en ligne ? On s'appuie
+ * sur la présence d'un produit Chariow pour cette période précise : un plan
+ * sans produit (gratuit, négocié, ou pas encore configuré) n'affiche pas le
+ * bouton, plutôt qu'un bouton qui échouerait.
+ */
+const paiementEnLigneDisponible = computed(() => {
+  const plan = planChoisi.value
+  if (!plan?.chariow_disponible) return false
+
+  // Le serveur liste les périodes payables en ligne ; s'il n'en dit rien, on
+  // se rabat sur l'information générale du plan.
+  if (!Array.isArray(plan.chariow_periodes)) return true
+
+  return plan.chariow_periodes.includes(form.periode)
+})
 
 async function charger () {
   chargement.value = true
@@ -240,9 +267,72 @@ async function copier (texte) {
   }
 }
 
+/**
+ * Ouvre un paiement en ligne. Le montant n'est jamais envoyé : le serveur le
+ * lit du catalogue. On ne redirige qu'avec l'URL renvoyée par le serveur —
+ * c'est elle qui porte le préremplissage du paiement Chariow.
+ */
+async function payerEnLigne () {
+  if (!form.plan) return
+  paiementEnLigne.value = true
+  erreurPaiementEnLigne.value = ''
+  try {
+    const rep = await api.post('/support/paiement-en-ligne', {
+      plan: form.plan,
+      periode: form.periode,
+    })
+    const url = rep?.data?.url_paiement
+    if (!url) {
+      erreurPaiementEnLigne.value = 'Le paiement n\'a pas pu être ouvert. Réessayez ou utilisez le virement.'
+      return
+    }
+    // Ouvre le paiement Chariow dans un nouvel onglet : l'écran ColLyc reste
+    // en place pour que la direction puisse suivre la confirmation.
+    window.open(url, '_blank', 'noopener')
+    toastInfo('Paiement ouvert dans un nouvel onglet. Votre abonnement s\'activera dès confirmation.')
+    await chargerCheckouts()
+    await chargerLicence()
+  } catch (e) {
+    erreurPaiementEnLigne.value = e.message
+  } finally {
+    paiementEnLigne.value = false
+  }
+}
+
+async function chargerCheckouts () {
+  try {
+    const rep = await api.get('/support/paiement-en-ligne')
+    checkoutsEnLigne.value = rep.data ?? []
+  } catch {
+    /* le suivi est un confort : un échec ne doit pas bloquer l'écran */
+  }
+}
+
+/**
+ * Licence en cours de l'école. Absente tant que Chariow n'a pas émis
+ * d'événement de licence : l'écran ne montre alors rien, sans erreur.
+ */
+async function chargerLicence () {
+  try {
+    const rep = await api.get('/support/licence')
+    licence.value = rep.data ?? null
+  } catch {
+    /* l'affichage de la licence est un confort : un échec ne doit pas bloquer l'écran */
+  }
+}
+
+function formatDate (iso) {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
 onMounted(() => {
   charger()
   chargerDemandes()
+  chargerCheckouts()
+  chargerLicence()
 })
 </script>
 
@@ -467,6 +557,60 @@ onMounted(() => {
           <template v-else>
             <div v-if="demandeEnAttente" class="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2.5">
               <p class="text-xs font-bold text-amber-800 dark:text-amber-300">Une demande est déjà en attente de vérification : elle sera traitée avant la prochaine.</p>
+            </div>
+
+            <!-- Paiement en ligne : l'alternative instantanée au virement -->
+            <div class="rounded-2xl border border-emerald-200 dark:border-emerald-500/30 overflow-hidden">
+              <div class="px-4 py-3 border-b border-emerald-100 dark:border-emerald-500/20 bg-emerald-50 dark:bg-emerald-500/10">
+                <p class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Payer en ligne — activation immédiate</p>
+              </div>
+              <div class="p-4 space-y-3">
+                <div v-if="erreurPaiementEnLigne" class="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3 py-2">
+                  <p class="text-xs font-bold text-red-700 dark:text-red-300">{{ erreurPaiementEnLigne }}</p>
+                </div>
+
+                <template v-if="!form.plan">
+                  <p class="text-xs text-slate-500 dark:text-slate-400">Choisissez un plan ci-dessous pour régler par carte ou mobile money.</p>
+                </template>
+                <template v-else-if="!paiementEnLigneDisponible">
+                  <p class="text-xs text-slate-500 dark:text-slate-400">Le plan « {{ planChoisi?.label }} » n'est pas réglable en ligne. Utilisez le virement ci-dessous.</p>
+                </template>
+                <template v-else>
+                  <div class="flex items-center justify-between rounded-xl bg-emerald-50 dark:bg-emerald-500/10 px-4 py-3">
+                    <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">{{ planChoisi?.label }} · {{ form.periode === 'annuel' ? 'annuel' : 'mensuel' }}</span>
+                    <span class="text-lg font-black text-emerald-700 dark:text-emerald-300">{{ montantDemande == null ? '—' : fcfa(montantDemande) }}</span>
+                  </div>
+                  <button class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60 transition-colors" :disabled="paiementEnLigne" @click="payerEnLigne">
+                    <Loader2 v-if="paiementEnLigne" class="w-4 h-4 animate-spin" /><Wallet v-else class="w-4 h-4" /> Payer maintenant
+                  </button>
+                  <p class="text-xs text-slate-400">Paiement sécurisé via Chariow (carte, mobile money). L'abonnement s'active automatiquement dès confirmation.</p>
+
+                  <div v-if="checkoutsEnLigne.length" class="pt-1">
+                    <p class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Derniers paiements en ligne</p>
+                    <ul class="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                      <li v-for="c in checkoutsEnLigne" :key="c.reference" class="flex items-center justify-between gap-2 py-1.5">
+                        <span class="text-slate-500 dark:text-slate-400 truncate">{{ c.plan_libelle }} · {{ c.periode_libelle }} · {{ fcfa(c.montant_fcfa) }}</span>
+                        <span class="font-bold" :class="c.statut === 'paye' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'">{{ c.statut_libelle }}</span>
+                      </li>
+                    </ul>
+                  </div>
+                </template>
+
+                <!-- Licence en cours : la clé que l'école présente -->
+                <div v-if="licence" class="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Licence en cours</p>
+                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full" :class="licence.statut === 'active' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'">{{ licence.statut_libelle }}</span>
+                  </div>
+                  <div class="mt-2 flex items-center justify-between gap-2">
+                    <code class="text-sm font-bold tracking-wider text-slate-700 dark:text-slate-200 truncate">{{ licence.cle }}</code>
+                    <button v-if="licence.cle" class="inline-flex items-center gap-1 shrink-0 text-xs font-bold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200" @click="copier(licence.cle)">
+                      <Copy class="w-3.5 h-3.5" /> Copier
+                    </button>
+                  </div>
+                  <p v-if="licence.expire_le" class="mt-1 text-[11px] text-slate-400">Expire le {{ formatDate(licence.expire_le) }}</p>
+                </div>
+              </div>
             </div>
 
             <!-- Où verser : les comptes saisis par la plateforme, au mot près -->

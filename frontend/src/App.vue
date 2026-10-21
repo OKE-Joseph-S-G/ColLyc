@@ -13,13 +13,14 @@ import {
   Info, AlertTriangle, XCircle, CheckCircle2, CheckCheck,
   ClipboardList, UserCheck, UserPlus, CalendarDays, ListChecks, CalendarClock,
   Building2, BarChart3, CreditCard, Clock, History, UserCog, LifeBuoy,
-  ClipboardCheck, MessageSquare,
+  ClipboardCheck, MessageSquare, PanelLeftClose, PanelLeftOpen,
 } from '@lucide/vue'
 
 const { state, logout, connecte, estPlateforme } = useAuth()
 const route = useRoute()
 
 const sidebarOpen = ref(false)
+const sidebarReplie = ref(false)
 const isDark = ref(false)
 const userMenuOpen = ref(false)
 const mainZone = ref(null)
@@ -35,11 +36,20 @@ function toggleTheme () {
   localStorage.setItem('theme', isDark.value ? 'dark' : 'light')
 }
 
+// Replier le menu laisse un rail d'icônes : la colonne principale gagne de la
+// place, et le repère de l'école qui pilote reste visible.
+function basculerSidebar () {
+  sidebarReplie.value = !sidebarReplie.value
+  localStorage.setItem('sidebar', sidebarReplie.value ? 'replie' : 'deplie')
+}
+
 onMounted(() => {
   const pref = localStorage.getItem('theme')
   const systeme = window.matchMedia('(prefers-color-scheme: dark)').matches
   isDark.value = pref ? pref === 'dark' : systeme
   document.documentElement.classList.toggle('dark', isDark.value)
+
+  sidebarReplie.value = localStorage.getItem('sidebar') === 'replie'
 
   rafraichissementNotifs = setInterval(async () => {
     // La plateforme reçoit aussi des notifications (demandes de réabonnement,
@@ -266,11 +276,14 @@ async function seDeconnecter () {
         :initial="{ x: -280 }"
         :animate="{ x: 0 }"
         :transition="{ type: 'spring', stiffness: 120, damping: 20, delay: 0.05 }"
-        :class="[sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0']"
-        class="fixed lg:static inset-y-0 left-0 z-50 w-72 transform transition-transform duration-300 ease-in-out shrink-0 flex flex-col border-r border-slate-800/80 bg-slate-950 text-slate-300"
+        :class="[
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
+          sidebarReplie ? 'lg:w-20' : 'lg:w-72',
+        ]"
+        class="fixed lg:static inset-y-0 left-0 z-50 w-72 transform transition-[transform,width] duration-300 ease-in-out shrink-0 flex flex-col border-r border-slate-800/80 bg-slate-950 text-slate-300"
       >
         <!-- Logo -->
-        <div class="h-[4.5rem] flex items-center px-5 border-b border-slate-800/60 bg-slate-950/50">
+        <div class="h-[4.5rem] flex items-center px-5 border-b border-slate-800/60 bg-slate-950/50" :class="sidebarReplie ? 'lg:px-0 lg:justify-center' : ''">
           <div class="flex items-center gap-3">
             <div class="relative">
               <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/30">
@@ -278,7 +291,7 @@ async function seDeconnecter () {
               </div>
               <span class="absolute -right-0.5 -top-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-slate-950 animate-pulse"></span>
             </div>
-            <div>
+            <div :class="sidebarReplie ? 'lg:hidden' : ''">
               <div class="text-xl font-black tracking-tight text-white leading-none">ColLyc<span class="text-emerald-400">.</span></div>
               <div class="text-[10px] text-slate-500 font-semibold uppercase tracking-widest mt-1">Scolarité Bénin</div>
             </div>
@@ -293,13 +306,16 @@ async function seDeconnecter () {
           <nav class="flex-1 overflow-y-auto py-5 px-4 space-y-1 no-scrollbar">
             <template v-for="lien in liens" :key="lien.vers || lien.label">
               <div v-if="lien.separateur" class="px-3 pt-5 pb-1.5 mt-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-600 border-t border-slate-800/60">
-                {{ lien.label }}
+                <span :class="sidebarReplie ? 'lg:hidden' : ''">{{ lien.label }}</span>
               </div>
               <RouterLink
                 v-else
                 :to="lien.vers"
                 class="relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
-                :class="route.path === lien.vers ? 'text-white' : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'"
+                :class="[
+                  route.path === lien.vers ? 'text-white' : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50',
+                  sidebarReplie ? 'lg:justify-center lg:px-0' : '',
+                ]"
                 @click="sidebarOpen = false"
               >
                 <motion.span
@@ -309,22 +325,34 @@ async function seDeconnecter () {
                   :transition="{ type: 'spring', stiffness: 400, damping: 32 }"
                 />
                 <component :is="lien.icone" class="w-5 h-5 shrink-0 relative z-10" :class="route.path === lien.vers ? 'text-white' : 'text-slate-500' " />
-                <span class="relative z-10">{{ lien.label }}</span>
-                <Sparkles v-if="route.path === lien.vers" class="w-3.5 h-3.5 relative z-10 ml-auto text-emerald-200/80" />
+                <span class="relative z-10" :class="sidebarReplie ? 'lg:hidden' : ''">{{ lien.label }}</span>
+                <Sparkles v-if="route.path === lien.vers && !sidebarReplie" class="w-3.5 h-3.5 relative z-10 ml-auto text-emerald-200/80" />
               </RouterLink>
             </template>
+
+            <!-- Repli du menu : dernier élément de la liste, toujours visible -->
+            <button
+              type="button"
+              class="sticky bottom-0 hidden lg:flex items-center gap-3 w-full px-3 pt-4 pb-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 bg-slate-950 border-t border-slate-800/60 transition-colors"
+              :class="sidebarReplie ? 'justify-center px-0' : ''"
+              :title="sidebarReplie ? 'Déplier le menu' : 'Replier le menu'"
+              @click="basculerSidebar"
+            >
+              <component :is="sidebarReplie ? PanelLeftOpen : PanelLeftClose" class="w-5 h-5 shrink-0 text-slate-500" />
+              <span :class="sidebarReplie ? 'hidden' : ''">Replier le menu</span>
+            </button>
           </nav>
         </LayoutGroup>
 
         <!-- Bonus tableau d'honneur miniature -->
-        <div v-if="state.user?.role !== 'super_admin'" class="mx-4 mb-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-600/15 to-teal-600/10 p-4">
+        <div v-if="state.user?.role !== 'super_admin'" class="mx-4 mb-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-600/15 to-teal-600/10 p-4" :class="sidebarReplie ? 'lg:hidden' : ''">
           <div class="text-[10px] font-bold uppercase tracking-widest text-emerald-500/80 mb-1">Année scolaire</div>
           <div class="text-white font-bold text-sm">2025 — 2026</div>
           <div class="text-[11px] text-slate-400 mt-0.5">Trimestre 1 · En cours</div>
         </div>
 
         <!-- Repère de la console plateforme -->
-        <div v-else class="mx-4 mb-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-600/15 to-teal-600/10 p-4">
+        <div v-else class="mx-4 mb-4 rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-600/15 to-teal-600/10 p-4" :class="sidebarReplie ? 'lg:hidden' : ''">
           <div class="text-[10px] font-bold uppercase tracking-widest text-emerald-500/80 mb-1">Administration</div>
           <div class="text-white font-bold text-sm">ColLyc Platform</div>
           <div class="text-[11px] text-slate-400 mt-0.5">Pilotage des établissements</div>

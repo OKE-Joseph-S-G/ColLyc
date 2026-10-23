@@ -107,8 +107,12 @@ enum PlanColLyc: string
      * ce qui vaut pour une école payante mais pas pour un essai : une école de
      * 200 élèves en essai aurait droit à la proposition « Standard », plafonné à
      * 150. On ne vend pas à une école un plan qui ne contiendrait pas ses élèves.
+     *
+     * La méthode est statique : elle parle de la grille entière, pas d'un plan
+     * particulier. L'appelant n'a pas de plan sous la main au moment où il
+     * cherche le plan minimal.
      */
-    public function planMinimalPour(int $elevesActifs): self
+    public static function planMinimalPour(int $elevesActifs): self
     {
         foreach (self::cases() as $plan) {
             if ($plan->suffitPour($elevesActifs)) {

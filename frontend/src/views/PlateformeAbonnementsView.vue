@@ -18,6 +18,9 @@ const traitement = ref(false)
 const erreurTraitement = ref('')
 const refusOuvert = ref(false)
 const motifRefus = ref('')
+const conseillerChargement = ref(false)
+const conseilDevis = ref(null)
+const conseilErreur = ref('')
 
 // --- Comptes sur lesquels les écoles versent ----------------------------
 const depots = ref([])
@@ -36,6 +39,7 @@ const MODES_PAIEMENT = {
   celtiis: 'Celtiis',
   virement: 'Virement bancaire',
   especes: "Dépôt d'espèces",
+  negotiation: 'Accord commercial',
 }
 
 const COULEURS_PLAN = {
@@ -116,11 +120,23 @@ function libelleStatutReabonnement (v) { return STATUTS_REABONNEMENT[v]?.label ?
  * l'afficher dans la modale, sans jamais exposer son chemin à un tiers.
  */
 async function ouvrirDemande (demande) {
+  if (captureUrl.value) URL.revokeObjectURL(captureUrl.value)
   demandeOuverte.value = demande
   erreurTraitement.value = ''
   refusOuvert.value = false
   motifRefus.value = ''
-  captureChargement.value = true
+  montantNego.value = demande.montant_fcfa != null ? String(demande.montant_fcfa) : ''
+  conseilDevis.value = null
+  conseilErreur.value = ''
+  conseillerChargement.value = false
+  captureUrl.value = ''
+  captureChargement.value = demande.plan !== 'sur_mesure'
+
+  if (demande.plan === 'sur_mesure') {
+    captureChargement.value = false
+    await chargerConseilDevis()
+    return
+  }
 
   try {
     captureUrl.value = await apiFichierUrl(demande.preuve_chemin)
@@ -131,10 +147,29 @@ async function ouvrirDemande (demande) {
   }
 }
 
+async function chargerConseilDevis () {
+  if (!demandeOuverte.value || demandeOuverte.value.plan !== 'sur_mesure') return
+  conseillerChargement.value = true
+  conseilErreur.value = ''
+  conseilDevis.value = null
+  try {
+    const rep = await api.get(`/plateforme/reabonnements/${demandeOuverte.value.id}/conseil-devis`)
+    conseilDevis.value = rep.data
+  } catch (e) {
+    conseilErreur.value = e.message
+  } finally {
+    conseillerChargement.value = false
+  }
+}
+
 function fermerDemande () {
   if (traitement.value) return
   if (captureUrl.value) URL.revokeObjectURL(captureUrl.value)
   captureUrl.value = ''
+  montantNego.value = ''
+  conseilDevis.value = null
+  conseilErreur.value = ''
+  conseillerChargement.value = false
   demandeOuverte.value = null
 }
 
@@ -148,7 +183,17 @@ async function validerDemande () {
   traitement.value = true
   erreurTraitement.value = ''
   try {
-    const { message } = await api.post(`/plateforme/reabonnements/${demandeOuverte.value.id}/valider`, {})
+    const payload = {}
+    if (demandeOuverte.value.plan === 'sur_mesure') {
+      const montant = montantNego.value === '' ? null : Number(montantNego.value)
+      if (montant == null || Number.isNaN(montant) || montant < 0) {
+        erreurTraitement.value = 'Indiquez le montant négocié.'
+        traitement.value = false
+        return
+      }
+      payload.montant_fcfa = montant
+    }
+    const { message } = await api.post(`/plateforme/reabonnements/${demandeOuverte.value.id}/valider`, payload)
     toastSucces(message ?? 'Abonnement activé.')
     fermerDemande()
     await Promise.all([chargerDemandes(), charger()])
@@ -425,14 +470,19 @@ onMounted(() => {
 
         <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-5">
           <div class="space-y-3">
-            <div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center min-h-[16rem] overflow-hidden">
-              <Loader2 v-if="captureChargement" class="w-5 h-5 animate-spin text-slate-400" />
-              <img v-else-if="captureUrl" :src="captureUrl" alt="Capture du virement" class="max-w-full max-h-[22rem] object-contain" />
-              <p v-else class="text-xs font-bold text-slate-400 p-4 text-center">Capture indisponible.</p>
+            <template v-if="demandeOuverte.plan !== 'sur_mesure'">
+              <div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center min-h-[16rem] overflow-hidden">
+                <Loader2 v-if="captureChargement" class="w-5 h-5 animate-spin text-slate-400" />
+                <img v-else-if="captureUrl" :src="captureUrl" alt="Capture du virement" class="max-w-full max-h-[22rem] object-contain" />
+                <p v-else class="text-xs font-bold text-slate-400 p-4 text-center">Capture indisponible.</p>
+              </div>
+              <button class="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60" :disabled="!captureUrl" @click="agrandirCapture">
+                <Eye class="w-3.5 h-3.5" /> Ouvrir la capture en grand
+              </button>
+            </template>
+            <div v-else class="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 flex items-center justify-center min-h-[16rem] p-4 text-center">
+              <p class="text-sm font-bold text-amber-800 dark:text-amber-300">Demande de devis — aucun versement ni capture requis.</p>
             </div>
-            <button class="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60" :disabled="!captureUrl" @click="agrandirCapture">
-              <Eye class="w-3.5 h-3.5" /> Ouvrir la capture en grand
-            </button>
           </div>
 
           <div class="space-y-3">
@@ -443,15 +493,17 @@ onMounted(() => {
             <dl class="rounded-2xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 text-sm">
               <div class="flex items-center justify-between gap-3 px-4 py-2.5">
                 <dt class="text-slate-400 text-xs font-bold uppercase tracking-wider">Montant annoncé</dt>
-                <dd class="font-black text-slate-900 dark:text-white">{{ fcfa(demandeOuverte.montant_fcfa) }}</dd>
+                <dd class="font-black text-slate-900 dark:text-white">{{ demandeOuverte.montant_fcfa == null ? '— (sur devis)' : fcfa(demandeOuverte.montant_fcfa) }}</dd>
               </div>
-              <div class="flex items-center justify-between gap-3 px-4 py-2.5">
-                <dt class="text-slate-400 text-xs font-bold uppercase tracking-wider">Mode</dt>
-                <dd class="text-slate-700 dark:text-slate-200">{{ MODES_PAIEMENT[demandeOuverte.mode_paiement] ?? demandeOuverte.mode_paiement }}</dd>
-              </div>
-              <div class="flex items-center justify-between gap-3 px-4 py-2.5">
-                <dt class="text-slate-400 text-xs font-bold uppercase tracking-wider">Référence</dt>
-                <dd class="font-mono text-xs text-slate-700 dark:text-slate-200">{{ demandeOuverte.reference_transfert || '—' }}</dd>
+              <div v-if="demandeOuverte.plan !== 'sur_mesure'">
+                <div class="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <dt class="text-slate-400 text-xs font-bold uppercase tracking-wider">Mode</dt>
+                  <dd class="text-slate-700 dark:text-slate-200">{{ MODES_PAIEMENT[demandeOuverte.mode_paiement] ?? demandeOuverte.mode_paiement }}</dd>
+                </div>
+                <div class="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <dt class="text-slate-400 text-xs font-bold uppercase tracking-wider">Référence</dt>
+                  <dd class="font-mono text-xs text-slate-700 dark:text-slate-200">{{ demandeOuverte.reference_transfert || '—' }}</dd>
+                </div>
               </div>
               <div class="flex items-center justify-between gap-3 px-4 py-2.5">
                 <dt class="text-slate-400 text-xs font-bold uppercase tracking-wider">Déposée le</dt>
@@ -466,6 +518,43 @@ onMounted(() => {
             <div v-if="demandeOuverte.note" class="rounded-xl border border-slate-200 dark:border-slate-700 p-3">
               <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Note de l'école</p>
               <p class="text-sm text-slate-600 dark:text-slate-300">{{ demandeOuverte.note }}</p>
+            </div>
+
+            <div v-if="demandeOuverte.plan === 'sur_mesure' && demandeOuverte.statut === 'en_attente'" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
+              <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <div class="text-sm font-bold text-slate-800 dark:text-slate-100">Conseiller IA devis</div>
+                <button class="text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200" @click="chargerConseilDevis">Actualiser</button>
+              </div>
+              <div class="p-4 space-y-3 text-sm">
+                <div v-if="conseillerChargement" class="text-slate-500 dark:text-slate-400">Analyse en cours...</div>
+                <div v-else-if="conseilErreur" class="text-red-600 dark:text-red-400">{{ conseilErreur }}</div>
+                <template v-else-if="conseilDevis">
+                  <div class="text-slate-700 dark:text-slate-200 whitespace-pre-wrap">{{ conseilDevis.analyse }}</div>
+                  <div v-if="conseilDevis.points_a_verifier?.length">
+                    <div class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">Points à vérifier</div>
+                    <ul class="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-300">
+                      <li v-for="(p, i) in conseilDevis.points_a_verifier" :key="i">{{ p }}</li>
+                    </ul>
+                  </div>
+                  <div v-if="conseilDevis.questions?.length">
+                    <div class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">Questions à poser</div>
+                    <ul class="list-disc pl-4 space-y-1 text-slate-600 dark:text-slate-300">
+                      <li v-for="(q, i) in conseilDevis.questions" :key="i">{{ q }}</li>
+                    </ul>
+                  </div>
+                  <div class="text-xs text-slate-500 dark:text-slate-400">Recommandation : <span class="font-semibold">{{ conseilDevis.recommandation === 'etudier' ? 'Étudier la proposition' : 'Orienter vers le plan minimum' }}</span> — L'opérateur décide et saisit le montant.</div>
+                </template>
+                <div v-else class="text-slate-500 dark:text-slate-400">Aucun conseil chargé.</div>
+              </div>
+            </div>
+
+            <div v-if="demandeOuverte.plan === 'sur_mesure' && demandeOuverte.statut === 'en_attente'" class="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 space-y-2">
+              <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Montant négocié (à saisir avant validation)</p>
+              <input v-model="montantNego" type="number" min="0" class="w-full rounded-xl border border-amber-200 dark:border-amber-500/30 bg-white dark:bg-slate-900 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-amber-500/40" placeholder="Ex. 85000" />
+              <p class="text-xs text-amber-700 dark:text-amber-300">Le montant sera enregistré sur la demande et encaissé à la validation.</p>
+              <p v-if="demandeOuverte.etablissement?.eleves_actifs != null" class="text-xs font-bold text-amber-800 dark:text-amber-300">
+                Effectif actif de l'école : {{ demandeOuverte.etablissement.eleves_actifs }} élèves.
+              </p>
             </div>
 
             <div v-if="demandeOuverte.statut !== 'en_attente'" class="rounded-xl border border-slate-200 dark:border-slate-700 p-3">

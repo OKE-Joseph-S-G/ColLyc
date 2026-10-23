@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\PlanColLyc;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -40,7 +41,7 @@ final class PlafondDeScolarite
 
         // Le plan proposé doit couvrir au moins un élève de plus que l'école
         // n'en compte aujourd'hui : c'est la raison pour laquelle elle est là.
-        $planSuivant = $etablissement->plan->planMinimalPour($etablissement->elevesActifs() + 1);
+        $planSuivant = PlanColLyc::planMinimalPour($etablissement->elevesActifs() + 1);
 
         return response()->json([
             'message' => sprintf(

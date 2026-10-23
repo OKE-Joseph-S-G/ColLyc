@@ -41,6 +41,9 @@ final class DemandeReabonnementResource extends JsonResource
                 'id' => $this->etablissement?->id,
                 'nom' => $this->etablissement?->nom,
                 'code' => $this->etablissement?->code,
+                // L'effectif actif est la donnée qui décide de la suite : c'est
+                // lui qui dit si la demande relève de la grille ou du sur mesure.
+                'eleves_actifs' => $this->etablissement?->elevesActifs(),
             ]),
         ];
     }

@@ -129,10 +129,11 @@ Route::prefix('v1')->group(function (): void {
             Route::get('plateforme/audit', [PlateformeController::class, 'audit']);
 
             // Réabonnement : contrôle des captures de virement et activation.
-            Route::get('plateforme/reabonnements', [ReabonnementController::class, 'index']);
-            Route::get('plateforme/reabonnements/{demande}/preuve', [ReabonnementController::class, 'preuve']);
-            Route::post('plateforme/reabonnements/{demande}/valider', [ReabonnementController::class, 'valider']);
-            Route::post('plateforme/reabonnements/{demande}/rejeter', [ReabonnementController::class, 'rejeter']);
+Route::get('plateforme/reabonnements', [ReabonnementController::class, 'index']);
+Route::get('plateforme/reabonnements/{demande}/preuve', [ReabonnementController::class, 'preuve']);
+Route::get('plateforme/reabonnements/{demande}/conseil-devis', [ReabonnementController::class, 'conseilDevis']);
+Route::post('plateforme/reabonnements/{demande}/valider', [ReabonnementController::class, 'valider']);
+Route::post('plateforme/reabonnements/{demande}/rejeter', [ReabonnementController::class, 'rejeter']);
 
             // Comptes sur lesquels les écoles versent leur abonnement.
             Route::get('plateforme/depots', [ReabonnementController::class, 'depots']);

@@ -87,13 +87,32 @@ const montantDemande = computed(() => {
   return form.periode === 'annuel' ? planChoisi.value.prix_annuel_fcfa : planChoisi.value.prix_mensuel_fcfa
 })
 const demandeEnAttente = computed(() => demandes.value.some((d) => d.statut === 'en_attente'))
-const peutEnvoyer = computed(() => Boolean(form.plan)
-  && Boolean(capture.value)
-  && form.reference_transfert.trim() !== ''
-  && !demandeEnAttente.value)
+const elevesActifsAffiches = computed(() => offres.value?.situation?.eleves_actifs ?? 0)
+const planMinimalRecommande = computed(() => {
+  const valeur = offres.value?.situation?.plan_minimal
+  if (!valeur) return null
+  return offres.value?.plans.find((p) => p.value === valeur) ?? null
+})
+const peutEnvoyer = computed(() => {
+  if (!form.plan) return false
+  if (demandeEnAttente.value) return false
+  if (estSurDevis.value) {
+    // La note porte le besoin particulier : sans elle, la plateforme n'a rien
+    // à chiffrer. Le serveur reste le juge de la recevabilité.
+    return form.note.trim().length >= 3
+  }
+
+  return Boolean(capture.value) && form.reference_transfert.trim() !== ''
+})
+
+function basculerVersPlanMinimal () {
+  if (!planMinimalRecommande.value) return
+  form.plan = planMinimalRecommande.value.value
+}
 
 /** Ce que le plan autorise : affiché avant le versement, jamais après. */
 const plafondPlanChoisi = computed(() => planChoisi.value?.plafond_eleves ?? null)
+const estSurDevis = computed(() => Boolean(planChoisi.value?.sur_devis))
 
 /**
  * Le plan et la période choisis peuvent-ils être réglés en ligne ? On s'appuie
@@ -102,6 +121,7 @@ const plafondPlanChoisi = computed(() => planChoisi.value?.plafond_eleves ?? nul
  * bouton, plutôt qu'un bouton qui échouerait.
  */
 const paiementEnLigneDisponible = computed(() => {
+  if (estSurDevis.value) return false
   const plan = planChoisi.value
   if (!plan?.chariow_disponible) return false
 
@@ -235,19 +255,24 @@ function choisirCapture (evenement) {
 }
 
 async function envoyerReabonnement () {
+  if (!peutEnvoyer.value) return
   envoiReabonnement.value = true
   erreurReabonnement.value = ''
   try {
     const donnees = new FormData()
     donnees.append('plan', form.plan)
     donnees.append('periode', form.periode)
-    donnees.append('mode_paiement', form.mode_paiement)
-    donnees.append('reference_transfert', form.reference_transfert.trim())
+    if (!estSurDevis.value) {
+      donnees.append('mode_paiement', form.mode_paiement)
+      donnees.append('reference_transfert', form.reference_transfert.trim())
+      if (capture.value) {
+        donnees.append('preuve', capture.value)
+      }
+    }
     if (form.note.trim()) donnees.append('note', form.note.trim())
-    donnees.append('preuve', capture.value)
 
     const { message: texte } = await apiUpload('/support/reabonnement', donnees)
-    toastSucces(texte ?? 'Demande de réabonnement transmise.')
+    toastSucces(texte ?? (estSurDevis.value ? 'Demande de devis transmise.' : 'Demande de réabonnement transmise.'))
     reabonnementOuvert.value = false
     reinitialiserReabonnement()
     await chargerDemandes()
@@ -560,7 +585,7 @@ onMounted(() => {
             </div>
 
             <!-- Paiement en ligne : l'alternative instantanée au virement -->
-            <div class="rounded-2xl border border-emerald-200 dark:border-emerald-500/30 overflow-hidden">
+            <div v-if="!estSurDevis" class="rounded-2xl border border-emerald-200 dark:border-emerald-500/30 overflow-hidden">
               <div class="px-4 py-3 border-b border-emerald-100 dark:border-emerald-500/20 bg-emerald-50 dark:bg-emerald-500/10">
                 <p class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Payer en ligne — activation immédiate</p>
               </div>
@@ -614,7 +639,7 @@ onMounted(() => {
             </div>
 
             <!-- Où verser : les comptes saisis par la plateforme, au mot près -->
-            <div class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <div v-if="!estSurDevis" class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
               <div class="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
                 <p class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">1. Verser sur un compte ColLyc</p>
               </div>
@@ -643,14 +668,32 @@ onMounted(() => {
                   <select v-model="form.plan" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40">
                     <option value="" disabled>Choisissez un plan…</option>
                     <option v-for="p in offres?.plans ?? []" :key="p.value" :value="p.value">
-                      {{ p.label }} — {{ fcfa(form.periode === 'annuel' ? p.prix_annuel_fcfa : p.prix_mensuel_fcfa) }}<template v-if="p.plafond_eleves"> · {{ p.plafond_eleves }} élèves</template>
+                      <template v-if="p.sur_devis">{{ p.label }} — Sur devis</template>
+                      <template v-else>{{ p.label }} — {{ fcfa(form.periode === 'annuel' ? p.prix_annuel_fcfa : p.prix_mensuel_fcfa) }}<template v-if="p.plafond_eleves"> · {{ p.plafond_eleves }} élèves</template></template>
                     </option>
                   </select>
                   <p v-if="form.plan" class="mt-1.5 text-xs font-bold text-slate-500 dark:text-slate-400">
-                    <template v-if="plafondPlanChoisi">Jusqu'à {{ plafondPlanChoisi }} élèves inscrits et actifs dans le système.</template>
+                    <template v-if="estSurDevis">Abonnement sans plafond : tarif négocié avec la plateforme.</template>
+                    <template v-else-if="plafondPlanChoisi">Jusqu'à {{ plafondPlanChoisi }} élèves inscrits et actifs dans le système.</template>
                     <template v-else>Effectif sans plafond.</template>
                   </p>
                 </label>
+
+                <div v-if="offres?.situation" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-4 py-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Élèves actifs (année en cours)</span>
+                    <span class="text-sm font-black text-slate-900 dark:text-white">{{ elevesActifsAffiches }}</span>
+                  </div>
+                  <p v-if="offres?.situation?.plan_minimal_libelle" class="mt-1.5 text-xs text-slate-600 dark:text-slate-300">
+                    Pour {{ elevesActifsAffiches }} élèves actifs, le plan minimum requis est <span class="font-bold">{{ offres.situation.plan_minimal_libelle }}</span>.
+                  </p>
+                  <p v-if="estSurDevis && elevesActifsAffiches <= 1000" class="mt-1.5 text-xs font-bold text-amber-700 dark:text-amber-300">
+                    Le plan Sur mesure est réservé aux établissements de plus de 1000 élèves, ou à un besoin contractuel particulier. Précisez-le dans la note : multi-sites, durée ou périmètre négocié, intégration spécifique.
+                  </p>
+                  <button v-if="estSurDevis && elevesActifsAffiches <= 1000 && planMinimalRecommande && planMinimalRecommande.value !== 'sur_mesure'" class="mt-2 inline-flex items-center gap-2 rounded-lg border border-emerald-200 dark:border-emerald-500/30 px-2.5 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10" @click="basculerVersPlanMinimal">
+                    Passer sur {{ planMinimalRecommande.label }}
+                  </button>
+                </div>
 
                 <label class="block">
                   <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Période</span>
@@ -659,33 +702,40 @@ onMounted(() => {
                   </select>
                 </label>
 
-                <div class="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-4 py-3 flex items-center justify-between">
+                <div v-if="!estSurDevis" class="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-4 py-3 flex items-center justify-between">
                   <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Montant à verser</span>
                   <span class="text-lg font-black text-emerald-700 dark:text-emerald-300">{{ montantDemande == null ? '—' : fcfa(montantDemande) }}</span>
                 </div>
+                <div v-else class="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3">
+                  <span class="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">Demande sur devis</span>
+                  <p class="mt-1 text-xs text-amber-800 dark:text-amber-300">Aucun versement requis pour l'instant. La plateforme vous proposera un montant négocié.</p>
+                </div>
+
+                <template v-if="!estSurDevis">
+                  <label class="block">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Mode de versement</span>
+                    <select v-model="form.mode_paiement" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40">
+                      <option v-for="m in MODES_PAIEMENT" :key="m.value" :value="m.value">{{ m.label }}</option>
+                    </select>
+                  </label>
+
+                  <label class="block">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Référence du transfert <span class="text-red-500">*</span></span>
+                    <input v-model="form.reference_transfert" type="text" maxlength="100" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40" placeholder="Ex. MM-2026-778811, TRF-2026-10455" />
+                    <span class="block mt-1 text-xs text-slate-400">Le code renvoyé par Moov, MTN, Celtiis, votre banque ou le guichet après le versement : c'est lui qui permet de retrouver l'opération. Dépôt au guichet : c'est le n° du bordereau.</span>
+                  </label>
+                </template>
 
                 <label class="block">
-                  <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Mode de versement</span>
-                  <select v-model="form.mode_paiement" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40">
-                    <option v-for="m in MODES_PAIEMENT" :key="m.value" :value="m.value">{{ m.label }}</option>
-                  </select>
-                </label>
-
-                <label class="block">
-                  <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Référence du transfert <span class="text-red-500">*</span></span>
-                  <input v-model="form.reference_transfert" type="text" maxlength="100" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40" placeholder="Ex. MM-2026-778811, TRF-2026-10455" />
-                  <span class="block mt-1 text-xs text-slate-400">Le code renvoyé par Moov, MTN, Celtiis, votre banque ou le guichet après le versement : c'est lui qui permet de retrouver l'opération. Dépôt au guichet : c'est le n° du bordereau.</span>
-                </label>
-
-                <label class="block">
-                  <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Note <span class="normal-case font-normal">(facultatif)</span></span>
-                  <input v-model="form.note" type="text" maxlength="255" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40" placeholder="Précision portée sur le reçu…" />
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Note <span v-if="!estSurDevis" class="normal-case font-normal">(facultatif)</span><span v-else class="text-red-500">*</span></span>
+                  <input v-model="form.note" type="text" maxlength="255" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40" :placeholder="estSurDevis ? 'Besoin particulier : multi-sites, périmètre au-delà de 1000 élèves, durée négociée…' : 'Précision portée sur le reçu…'" />
+                  <span v-if="estSurDevis" class="block mt-1 text-xs text-slate-400">C'est cette note qui permet à la plateforme d'étudier votre contrat et de vous proposer un montant.</span>
                 </label>
               </div>
             </div>
 
             <!-- La pièce : sans elle, il n'y a rien à vérifier -->
-            <div class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+            <div v-if="!estSurDevis" class="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
               <div class="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60">
                 <p class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">3. Joindre la capture du versement</p>
               </div>
@@ -710,11 +760,11 @@ onMounted(() => {
         </div>
 
         <div class="sticky bottom-0 flex items-center justify-between gap-3 px-5 py-4 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-b-2xl">
-          <p class="text-xs text-slate-400">La plateforme vérifie le versement puis réactive votre abonnement.</p>
+          <p class="text-xs text-slate-400">{{ estSurDevis ? 'La plateforme vous proposera un montant négocié.' : 'La plateforme vérifie le versement puis réactive votre abonnement.' }}</p>
           <div class="flex gap-2">
             <button class="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800" :disabled="envoiReabonnement" @click="fermerReabonnement()">Annuler</button>
             <button class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60" :disabled="reabonnementChargement || !peutEnvoyer || envoiReabonnement" @click="envoyerReabonnement">
-              <Loader2 v-if="envoiReabonnement" class="w-4 h-4 animate-spin" /><Wallet v-else class="w-4 h-4" /> Envoyer la demande
+              <Loader2 v-if="envoiReabonnement" class="w-4 h-4 animate-spin" /><Wallet v-else class="w-4 h-4" /> {{ estSurDevis ? 'Envoyer la demande de devis' : 'Envoyer la demande' }}
             </button>
           </div>
         </div>

@@ -178,21 +178,22 @@ class DemandeReabonnementTest extends TestCase
         $this->assertSame(0, DemandeReabonnement::query()->count());
     }
 
-    public function test_un_plan_sans_tarif_n_est_pas_demandable(): void
+    public function test_le_plan_decouverte_n_est_pas_demandable(): void
     {
         Notification::fake();
 
         $directeur = $this->direction($this->ecole());
 
-        foreach ([PlanColLyc::Decouverte->value, PlanColLyc::SurMesure->value] as $plan) {
-            $this->actingAs($directeur)->post('/api/v1/support/reabonnement', [
-                'plan' => $plan,
-                'periode' => 'mensuel',
-                'reference_transfert' => 'MM-2026-778811',
-                'preuve' => UploadedFile::fake()->image('capture.png'),
-            ])->assertUnprocessable()
-                ->assertJsonValidationErrors('plan');
-        }
+        // Découverte n'a pas de tarif : elle n'est pas vendable en réabonnement.
+        // Le plan Sur mesure, lui, est désormais demandable — son tarif se
+        // négocie, et sa recevabilité est contrôlée par DevisSurMesureTest.
+        $this->actingAs($directeur)->post('/api/v1/support/reabonnement', [
+            'plan' => PlanColLyc::Decouverte->value,
+            'periode' => 'mensuel',
+            'reference_transfert' => 'MM-2026-778811',
+            'preuve' => UploadedFile::fake()->image('capture.png'),
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('plan');
     }
 
     public function test_une_seule_demande_en_attente_a_la_fois(): void

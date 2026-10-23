@@ -474,7 +474,8 @@ final class ReabonnementController extends Controller
      */
     public function conseilDevis(DemandeReabonnement $demande): JsonResponse
     {
-        $this->authorize('viewAny', DemandeReabonnement::class);
+        $user = auth()->user();
+        abort_unless($user && $user->hasRole(Role::SuperAdmin), 403);
 
         if ($demande->plan !== PlanColLyc::SurMesure) {
             return response()->json([

@@ -166,11 +166,17 @@ class FacturationAbonnementTest extends TestCase
         $ecole = $this->ecole();
         $jeton = $this->token($this->plateforme());
 
+        // Dates relatives à aujourd'hui : le premier encaissement laisse une
+        // couverture encore en cours au moment du second, quel que soit le jour
+        // où la suite tourne.
+        $premierDate = now()->subDays(10)->toDateString();
+        $secondDate = now()->toDateString();
+
         $premier = $this->withToken($jeton)
             ->postJson("/api/v1/plateforme/etablissements/{$ecole->id}/paiements", [
                 'periode' => 'mensuel',
                 'plan' => 'standard',
-                'date_paiement' => '2026-10-07',
+                'date_paiement' => $premierDate,
             ])
             ->assertCreated();
 
@@ -178,7 +184,7 @@ class FacturationAbonnementTest extends TestCase
             ->postJson("/api/v1/plateforme/etablissements/{$ecole->id}/paiements", [
                 'periode' => 'mensuel',
                 'plan' => 'standard',
-                'date_paiement' => '2026-10-20',
+                'date_paiement' => $secondDate,
             ])
             ->assertCreated();
 

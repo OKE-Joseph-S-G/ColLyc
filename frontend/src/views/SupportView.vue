@@ -431,10 +431,11 @@ onMounted(() => {
             <p class="text-sm text-red-900 dark:text-red-200">{{ d.motif_rejet }}</p>
           </div>
           <div class="mt-3 flex items-center gap-2">
-            <button class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors" @click="ouvrirFichierUrl(d.preuve_chemin)">
+            <button v-if="d.preuve_chemin" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors" @click="ouvrirFichierUrl(d.preuve_chemin)">
               <Eye class="w-3.5 h-3.5" /> Voir la capture
             </button>
             <span v-if="d.statut === 'validee'" class="text-xs text-emerald-600 dark:text-emerald-400 font-bold">Abonnement réactivé</span>
+            <span v-else-if="d.statut === 'en_attente' && d.plan === 'sur_mesure'" class="text-xs text-amber-600 dark:text-amber-400 font-bold flex items-center gap-1"><Clock class="w-3.5 h-3.5" /> Devis en étude</span>
             <span v-else-if="d.statut === 'en_attente'" class="text-xs text-amber-600 dark:text-amber-400 font-bold flex items-center gap-1"><Clock class="w-3.5 h-3.5" /> Vérification en cours</span>
           </div>
         </div>

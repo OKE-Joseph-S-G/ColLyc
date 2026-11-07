@@ -254,4 +254,74 @@ class DevisSurMesureTest extends TestCase
             $paiement->periode_fin->toDateString(),
         );
     }
+
+    public function test_la_plateforme_lit_le_conseil_ia_d_un_devis(): void
+    {
+        Notification::fake();
+
+        $ecole = $this->ecoleAvecEleves(300);
+        $directeur = $this->direction($ecole);
+        $plateforme = $this->plateforme();
+
+        $this->actingAs($directeur)->postJson('/api/v1/support/reabonnement', [
+            'plan' => PlanColLyc::SurMesure->value,
+            'periode' => 'annuel',
+            'note' => 'Contrat particulier sur deux sites.',
+        ])->assertCreated();
+
+        $demande = DemandeReabonnement::query()->sole();
+
+        $this->actingAs($plateforme)
+            ->getJson("/api/v1/plateforme/reabonnements/{$demande->id}/conseil-devis")
+            ->assertOk()
+            ->assertJsonPath('data.justifie', true)
+            ->assertJsonPath('data.situation.eleves_actifs', 300)
+            ->assertJsonPath('data.situation.plan_minimal', PlanColLyc::Pro->value)
+            ->assertJsonPath('data.recommandation', 'etudier');
+    }
+
+    public function test_une_ecole_n_accede_pas_au_conseil_ia_d_un_devis(): void
+    {
+        Notification::fake();
+
+        $ecole = $this->ecoleAvecEleves(300);
+        $directeur = $this->direction($ecole);
+
+        $this->actingAs($directeur)->postJson('/api/v1/support/reabonnement', [
+            'plan' => PlanColLyc::SurMesure->value,
+            'periode' => 'annuel',
+            'note' => 'Contrat particulier sur deux sites.',
+        ])->assertCreated();
+
+        $demande = DemandeReabonnement::query()->sole();
+
+        $this->actingAs($directeur)
+            ->getJson("/api/v1/plateforme/reabonnements/{$demande->id}/conseil-devis")
+            ->assertForbidden();
+    }
+
+    public function test_le_conseil_ia_est_reserve_aux_devis(): void
+    {
+        Notification::fake();
+
+        $ecole = $this->ecole();
+        $directeur = $this->direction($ecole);
+        $plateforme = $this->plateforme();
+
+        $demande = new DemandeReabonnement([
+            'plan' => PlanColLyc::Pro,
+            'periode' => PeriodeFacturation::Mensuel,
+            'montant_fcfa' => 35_000,
+            'mode_paiement' => 'mobile_money',
+            'statut' => StatutDemandeReabonnement::EnAttente,
+        ]);
+        $demande->etablissement_id = $ecole->id;
+        $demande->auteur_id = $directeur->id;
+        $demande->save();
+
+        $this->actingAs($plateforme)
+            ->getJson("/api/v1/plateforme/reabonnements/{$demande->id}/conseil-devis")
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'conseil_reserve_aux_devis');
+    }
 }

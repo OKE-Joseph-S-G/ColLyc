@@ -474,9 +474,6 @@ final class ReabonnementController extends Controller
      */
     public function conseilDevis(DemandeReabonnement $demande): JsonResponse
     {
-        $user = auth()->user();
-        abort_unless($user && $user->hasRole(Role::SuperAdmin), 403);
-
         if ($demande->plan !== PlanColLyc::SurMesure) {
             return response()->json([
                 'message' => 'Ce conseil n\'est disponible que pour une demande de devis sur mesure.',

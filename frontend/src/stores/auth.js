@@ -22,7 +22,7 @@ function estPlateforme () {
 
 function accueil () {
   if (estPlateforme()) return '/plateforme'
-  return estParent() ? '/espace' : '/dashboard'
+  return estParent() ? '/espace' : '/tableau-de-bord'
 }
 
 export function useAuth () {

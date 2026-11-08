@@ -35,7 +35,14 @@ async function soumettre () {
 
 <template>
   <div class="min-h-screen relative flex items-center justify-center font-sans text-slate-800 p-4 lg:p-8">
-    
+    <RouterLink
+      to="/"
+      class="absolute left-4 top-4 z-20 inline-flex items-center gap-2 rounded-xl border border-white/20 bg-emerald-950/40 px-3.5 py-2 text-xs font-bold text-white backdrop-blur transition-colors hover:bg-emerald-950/60 sm:left-8 sm:top-8"
+    >
+      <ArrowRight class="w-3.5 h-3.5 rotate-180" />
+      Accueil
+    </RouterLink>
+
     <!-- Image d'arrière-plan globale -->
     <div class="absolute inset-0 bg-[url('/bg-ecoliers.jpg')] bg-cover bg-center"></div>
     

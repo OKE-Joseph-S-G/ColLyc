@@ -19,8 +19,9 @@ const routes = [
   { path: '/espace-prof/cours', name: 'espace-prof-cours', component: () => import('../views/ProfCoursView.vue') },
   { path: '/calendrier', name: 'calendrier', component: () => import('../views/CalendrierScolaireView.vue') },
   { path: '/emploi-du-temps', name: 'emploi-du-temps', component: () => import('../views/EmploiDuTempsView.vue') },
-  { path: '/', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
-  { path: '/dashboard', redirect: '/' },
+  { path: '/', name: 'accueil-public', component: () => import('../views/LandingView.vue'), meta: { publique: true } },
+  { path: '/tableau-de-bord', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
+  { path: '/dashboard', redirect: '/tableau-de-bord' },
   { path: '/eleves', name: 'eleves', component: () => import('../views/ElevesView.vue') },
   { path: '/enseignants', name: 'enseignants', component: () => import('../views/EnseignantsView.vue') },
   { path: '/classes', name: 'classes', component: () => import('../views/ClassesView.vue') },
@@ -51,6 +52,10 @@ router.beforeEach((vers) => {
   const { state, connecte, accueil, estParent, estPlateforme } = useAuth()
 
   if (!vers.meta.publique && !connecte()) return { name: 'login' }
+
+  // L'accueil commercial reste accessible aux visiteurs ; un compte déjà
+  // connecté n'a rien à y faire et retourne directement dans son espace.
+  if (vers.name === 'accueil-public' && connecte()) return accueil()
 
   if (connecte() && state.user?.doit_changer_mot_de_passe && vers.name !== 'changer-mot-de-passe' && vers.name !== 'login' && !vers.meta.publique) {
     return { name: 'changer-mot-de-passe' }

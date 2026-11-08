@@ -34,6 +34,7 @@ use App\Http\Controllers\MessageController;
 use App\Http\Controllers\NiveauController;
 use App\Http\Controllers\NoteController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OffresController;
 use App\Http\Controllers\PaiementController;
 use App\Http\Controllers\PassageClasseController;
 use App\Http\Controllers\PeriodeNonCoursController;
@@ -61,6 +62,12 @@ Route::prefix('v1')->group(function (): void {
     // comptes. Cinq par minute et par IP suffisent largement à un vrai directeur
     // qui se trompe de champ, et pas assez pour remplir la base de clients vides.
     Route::post('inscription-ecole', [InscriptionEcoleController::class, 'store'])->middleware('throttle:5,1');
+
+    // --- Grille tarifaire publique ---
+    // La page d'accueil montre les plans avant toute inscription. Les montants
+    // viennent de l'énumération : une vitrine qui recopie les prix finit par
+    // annoncer un tarif que la plateforme ne pratique plus.
+    Route::get('offres', OffresController::class)->middleware('throttle:60,1');
 
     // --- Pulse Chariow (webhook de vente) ---
     // Route publique : Chariow poste sans session. Le contrôle repose sur la
@@ -129,11 +136,11 @@ Route::prefix('v1')->group(function (): void {
             Route::get('plateforme/audit', [PlateformeController::class, 'audit']);
 
             // Réabonnement : contrôle des captures de virement et activation.
-Route::get('plateforme/reabonnements', [ReabonnementController::class, 'index']);
-Route::get('plateforme/reabonnements/{demande}/preuve', [ReabonnementController::class, 'preuve']);
-Route::get('plateforme/reabonnements/{demande}/conseil-devis', [ReabonnementController::class, 'conseilDevis']);
-Route::post('plateforme/reabonnements/{demande}/valider', [ReabonnementController::class, 'valider']);
-Route::post('plateforme/reabonnements/{demande}/rejeter', [ReabonnementController::class, 'rejeter']);
+            Route::get('plateforme/reabonnements', [ReabonnementController::class, 'index']);
+            Route::get('plateforme/reabonnements/{demande}/preuve', [ReabonnementController::class, 'preuve']);
+            Route::get('plateforme/reabonnements/{demande}/conseil-devis', [ReabonnementController::class, 'conseilDevis']);
+            Route::post('plateforme/reabonnements/{demande}/valider', [ReabonnementController::class, 'valider']);
+            Route::post('plateforme/reabonnements/{demande}/rejeter', [ReabonnementController::class, 'rejeter']);
 
             // Comptes sur lesquels les écoles versent leur abonnement.
             Route::get('plateforme/depots', [ReabonnementController::class, 'depots']);

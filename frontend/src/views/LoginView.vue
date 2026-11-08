@@ -141,6 +141,16 @@ onMounted(() => window.addEventListener('mousemove', surSouris, { passive: true 
 
 <template>
   <div class="relative min-h-screen overflow-hidden bg-slate-950 flex items-center justify-center p-4 lg:p-8" @mousemove="surSouris">
+    <!-- Retour à la vitrine : un visiteur arrivé par erreur ne doit pas être
+         enfermé dans l'écran de connexion. -->
+    <RouterLink
+      to="/"
+      class="absolute left-4 top-4 z-20 inline-flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900/60 px-3.5 py-2 text-xs font-bold text-slate-300 backdrop-blur transition-colors hover:border-white/20 hover:bg-slate-900/80 hover:text-white sm:left-8 sm:top-8"
+    >
+      <ArrowRight class="w-3.5 h-3.5 rotate-180" />
+      Accueil
+    </RouterLink>
+
     <!-- Fond : grille + blobs -->
     <div class="absolute inset-0 bg-grid opacity-[0.15]"></div>
     <motion.div

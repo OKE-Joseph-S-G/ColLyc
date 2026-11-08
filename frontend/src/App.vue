@@ -191,7 +191,7 @@ const liens = computed(() => {
 
   const base = []
   if (!estEnseignant.value) {
-    base.push({ vers: '/', label: 'Tableau de bord', icone: LayoutDashboard })
+    base.push({ vers: '/tableau-de-bord', label: 'Tableau de bord', icone: LayoutDashboard })
   } else {
     base.push({ vers: '/espace-prof', label: 'Espace Prof', icone: GraduationCap })
   }

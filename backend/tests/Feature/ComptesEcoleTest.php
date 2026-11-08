@@ -95,6 +95,39 @@ class ComptesEcoleTest extends TestCase
             ->assertJsonPath('doit_changer_mot_de_passe', true);
     }
 
+    public function test_le_directeur_cree_un_compte_comptable(): void
+    {
+        $reponse = $this->actingAs($this->directeur)->postJson('/api/v1/comptes-ecole', [
+            'name' => 'Marc DOSSOU',
+            'email' => 'marc.dossou@ceg.bj',
+            'password' => 'provisoire123',
+            'role' => Role::Comptable->value,
+        ]);
+
+        $reponse->assertCreated()
+            ->assertJsonPath('data.role', Role::Comptable->value)
+            ->assertJsonPath('data.doit_changer_mot_de_passe', true);
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'marc.dossou@ceg.bj',
+            'role' => Role::Comptable->value,
+            'etablissement_id' => $this->ecole->id,
+        ]);
+    }
+
+    public function test_le_directeur_ne_peut_pas_creer_un_second_directeur(): void
+    {
+        $this->actingAs($this->directeur)->postJson('/api/v1/comptes-ecole', [
+            'name' => 'Second Directeur',
+            'email' => 'second@ceg.bj',
+            'password' => 'provisoire123',
+            'role' => Role::Directeur->value,
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('role');
+
+        $this->assertDatabaseMissing('users', ['email' => 'second@ceg.bj']);
+    }
+
     public function test_un_email_deja_utilise_est_refuse(): void
     {
         User::factory()->create(['email' => 'occupe@ceg.bj']);

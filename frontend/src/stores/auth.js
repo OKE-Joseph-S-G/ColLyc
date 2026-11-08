@@ -13,6 +13,11 @@ function estParent () {
   return state.user?.role === 'parent'
 }
 
+// Le comptable n'a ni notes ni bulletins : son accueil est la caisse.
+function estComptable () {
+  return state.user?.role === 'comptable'
+}
+
 // L'administration ColLyc ne gère aucune école : elle pilote la flotte. Son
 // accueil n'est donc pas le tableau de bord scolaire, dont l'API lui ferme
 // l'accès pour ne pas exposer les données d'un client.
@@ -22,7 +27,9 @@ function estPlateforme () {
 
 function accueil () {
   if (estPlateforme()) return '/plateforme'
-  return estParent() ? '/espace' : '/tableau-de-bord'
+  if (estParent()) return '/espace'
+  if (estComptable()) return '/espace-comptable'
+  return '/tableau-de-bord'
 }
 
 export function useAuth () {
@@ -62,5 +69,5 @@ export function useAuth () {
     return d
   }
 
-  return { state, login, inscription, premiereConnexion, logout, mettreAJourProfil, connecte, estParent, estPlateforme, accueil }
+  return { state, login, inscription, premiereConnexion, logout, mettreAJourProfil, connecte, estParent, estComptable, estPlateforme, accueil }
 }

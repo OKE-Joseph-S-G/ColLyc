@@ -26,6 +26,8 @@ enum TypeEvenementAudit: string
     case EssaiRelance = 'essai_relance';
 
     case PaiementEnregistre = 'paiement_enregistre';
+    case DepenseEnregistree = 'depense_enregistree';
+    case DepenseSupprimee = 'depense_supprimee';
 
     case CompteEcoleCree = 'compte_ecole_cree';
     case CompteEcoleMdp = 'compte_ecole_mdp';
@@ -51,6 +53,8 @@ enum TypeEvenementAudit: string
             self::EtablissementCree => 'Établissement créé',
             self::EssaiRelance => 'Relance d\'essai',
             self::PaiementEnregistre => 'Paiement scolaire enregistré',
+            self::DepenseEnregistree => 'Dépense enregistrée',
+            self::DepenseSupprimee => 'Dépense supprimée',
             self::CompteEcoleCree => 'Compte d\'école créé',
             self::CompteEcoleMdp => 'Mot de passe réinitialisé',
             self::CompteEcoleBascule => 'Compte d\'école activé/désactivé',
@@ -70,7 +74,7 @@ enum TypeEvenementAudit: string
             self::ConnexionReussie, self::ConnexionEchouee, self::Deconnexion => 'connexions',
             self::CreditsDemandes, self::CreditsActives, self::CreditsRefuses, self::TarifModifie => 'sms',
             self::EtablissementCree, self::EssaiRelance => 'abonnement',
-            self::PaiementEnregistre => 'paiements',
+            self::PaiementEnregistre, self::DepenseEnregistree, self::DepenseSupprimee => 'paiements',
             self::CompteEcoleCree, self::CompteEcoleMdp, self::CompteEcoleBascule, self::ComptePlateformeCree, self::ComptePlateformeMdp, self::ComptePlateformeBascule => 'comptes',
             self::TicketOuvert, self::TicketReponse, self::TicketStatut => 'tickets',
         };

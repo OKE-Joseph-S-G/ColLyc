@@ -57,8 +57,8 @@ class User extends Authenticatable
      * rattaché à aucun établissement en particulier. C'est lui qui valide les
      * inscriptions, gère les abonnements et voit les métriques globales.
      *
-     * Un compte d'école (directeur, censeur, enseignant, parent, élève) est
-     * borné à son établissement, sans exception.
+     * Un compte d'école (directeur, censeur, comptable, enseignant, parent,
+     * élève) est borné à son établissement, sans exception.
      */
     public function estAdminPlateforme(): bool
     {
@@ -83,7 +83,7 @@ class User extends Authenticatable
      */
     public function estPersonnelDeLEcole(): bool
     {
-        return in_array($this->role, [Role::Directeur, Role::Censeur, Role::Enseignant], true);
+        return in_array($this->role, [Role::Directeur, Role::Censeur, Role::Comptable, Role::Enseignant], true);
     }
 
     protected function casts(): array

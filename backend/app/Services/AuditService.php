@@ -116,6 +116,28 @@ final class AuditService
         ]);
     }
 
+    /**
+     * Sortie de caisse. Comme pour les encaissements, le détail reste
+     * comptable : un libellé de dépense, jamais un nom d'élève ou de famille.
+     */
+    public function depenseEnregistree(int $etablissementId, User $traiteur, string $detail): void
+    {
+        $this->noter(TypeEvenementAudit::DepenseEnregistree, [
+            'utilisateur_id' => $traiteur->id,
+            'etablissement_id' => $etablissementId,
+            'detail' => $detail,
+        ]);
+    }
+
+    public function depenseSupprimee(int $etablissementId, User $traiteur, string $detail): void
+    {
+        $this->noter(TypeEvenementAudit::DepenseSupprimee, [
+            'utilisateur_id' => $traiteur->id,
+            'etablissement_id' => $etablissementId,
+            'detail' => $detail,
+        ]);
+    }
+
     public function compteEcoleCree(int $etablissementId, User $traiteur, string $detail): void
     {
         $this->noter(TypeEvenementAudit::CompteEcoleCree, [

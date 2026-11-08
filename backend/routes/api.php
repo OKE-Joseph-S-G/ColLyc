@@ -18,9 +18,11 @@ use App\Http\Controllers\ConduiteController;
 use App\Http\Controllers\ConfigurationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeliberationController;
+use App\Http\Controllers\DepenseController;
 use App\Http\Controllers\EleveController;
 use App\Http\Controllers\EmploiDuTempsController;
 use App\Http\Controllers\EnseignantController;
+use App\Http\Controllers\EspaceComptableController;
 use App\Http\Controllers\EspaceParentController;
 use App\Http\Controllers\EspaceProfController;
 use App\Http\Controllers\EspaceProfEdtController;
@@ -237,11 +239,11 @@ Route::prefix('v1')->group(function (): void {
         Route::get('eleves/{eleve}/analyse-ia', [AnalyseIaController::class, 'analyser'])
             ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value);
         Route::apiResource('eleves', EleveController::class)->parameters(['eleves' => 'eleve'])->only(['index', 'show'])
-            ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value);
+            ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Comptable->value.','.Role::Enseignant->value);
 
         // Annuaire des classes : direction + enseignants (les parents passent par /espace/*).
         // Defense en profondeur : le filtrage par classe reste assure dans les controleurs.
-        Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Enseignant->value)->group(function (): void {
+        Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Comptable->value.','.Role::Enseignant->value)->group(function (): void {
             Route::get('classes', [ClasseController::class, 'index']);
             Route::get('classes/{classe}', [ClasseController::class, 'show']);
             Route::get('classes/{classe}/programme', [ClasseController::class, 'programme']);
@@ -282,9 +284,9 @@ Route::prefix('v1')->group(function (): void {
         Route::get('classes/{classe}/deliberation', [DeliberationController::class, 'index'])
             ->middleware('role:'.Role::Directeur->value.','.Role::Censeur->value);
 
-        // --- Scolarité / communication : lecture réservée à la direction ---
+        // --- Scolarité / communication : lecture réservée à la direction et à la comptabilité ---
         // (le reçu d'un paiement reste accessible au parent concerné via le contrôleur)
-        Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value)->group(function (): void {
+        Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Comptable->value)->group(function (): void {
             Route::get('frais', [FraisController::class, 'index']);
             Route::get('paiements', [PaiementController::class, 'index']);
             Route::get('paiements/impayes', [PaiementController::class, 'impayes']);
@@ -351,8 +353,6 @@ Route::prefix('v1')->group(function (): void {
             Route::post('frais', [FraisController::class, 'store']);
             Route::put('frais/{frais}', [FraisController::class, 'update']);
             Route::delete('frais/{frais}', [FraisController::class, 'destroy']);
-            Route::post('paiements', [PaiementController::class, 'store']);
-            Route::post('paiements/impayes/rappels', [PaiementController::class, 'rappelerImpayes']);
             Route::post('communications/envoyer', [MessageController::class, 'envoyer']);
             Route::post('orchestrateur/matieres', [ConfigurationController::class, 'creerMatiere']);
             Route::delete('matieres/{matiere}', [ConfigurationController::class, 'supprimerMatiere']);
@@ -377,6 +377,23 @@ Route::prefix('v1')->group(function (): void {
             // vérifie le versement et crédite les SMS (routes /plateforme/sms).
             Route::put('sms/configuration', [SmsConfigController::class, 'mettreAJourConfiguration']);
             Route::post('sms/rechargements', [SmsConfigController::class, 'creerRechargement']);
+        });
+
+        // --- Caisse de l'école : direction et comptable ---
+        // La direction garde la grille des frais ; le comptable encaisse et
+        // tient les dépenses. Le censeur ne gère pas la caisse.
+        Route::middleware('role:'.Role::Directeur->value.','.Role::Comptable->value)->group(function (): void {
+            Route::get('espace-comptable', EspaceComptableController::class);
+
+            Route::get('depenses', [DepenseController::class, 'index']);
+            Route::post('depenses', [DepenseController::class, 'store']);
+            Route::delete('depenses/{depense}', [DepenseController::class, 'destroy']);
+        });
+
+        // Encaissements et relances : direction, censeur et comptable.
+        Route::middleware('role:'.Role::Directeur->value.','.Role::Censeur->value.','.Role::Comptable->value)->group(function (): void {
+            Route::post('paiements', [PaiementController::class, 'store']);
+            Route::post('paiements/impayes/rappels', [PaiementController::class, 'rappelerImpayes']);
         });
 
         // --- Évaluations & notes (enseignants et direction) ---

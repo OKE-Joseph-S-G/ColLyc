@@ -141,6 +141,7 @@ function styleNotification (n) {
 }
 
 const estEnseignant = computed(() => state.user?.role === 'enseignant')
+const estComptable = computed(() => state.user?.role === 'comptable')
 
 // État d'abonnement transmis à la connexion. Une école bloquée doit comprendre
 // pourquoi elle ne peut plus saisir : un 403 sur chaque bouton, sans explication
@@ -189,6 +190,15 @@ const liens = computed(() => {
     ]
   }
 
+  // La caisse est un métier à part : le comptable ne voit ni notes, ni
+  // bulletins, ni calendrier. Son menu se limite à son espace et à son profil.
+  if (estComptable.value) {
+    return [
+      { vers: '/espace-comptable', label: 'Espace comptable', icone: Wallet },
+      { vers: '/profil', label: 'Mon profil', icone: Settings },
+    ]
+  }
+
   const base = []
   if (!estEnseignant.value) {
     base.push({ vers: '/tableau-de-bord', label: 'Tableau de bord', icone: LayoutDashboard })
@@ -223,6 +233,7 @@ const liens = computed(() => {
       // Créer un censeur relève de la direction seule : c'est le compte qui
       // valide les notes saisies par les profs.
       ...(role === 'directeur' ? [{ vers: '/comptes-ecole', label: 'Comptes de l\'école', icone: UserCog }] : []),
+      ...(role === 'directeur' ? [{ vers: '/espace-comptable', label: 'Comptabilité', icone: Wallet }] : []),
       { vers: '/etablissement', label: 'Établissement', icone: Building2 },
       { vers: '/orchestrateur', label: 'Orchestrateur', icone: Settings },
       { vers: '/import', label: 'Import / Export', icone: UploadCloud },

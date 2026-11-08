@@ -107,7 +107,7 @@ final class PaiementController extends Controller
             $this->notifications->notifierParents(
                 collect([$paiement->eleve]),
                 'Paiement enregistré',
-                "Un paiement de {$paiement->montant} FCFA pour « {$paiement->frais?->libelle} » a été enregistré par la direction. Reçu : {$paiement->recu_numero}.",
+                "Un paiement de {$paiement->montant} FCFA pour « {$paiement->frais?->libelle} » a été enregistré par l'administration. Reçu : {$paiement->recu_numero}.",
                 'wallet',
                 'succes',
                 ['Reçu' => (string) $paiement->recu_numero],
@@ -241,12 +241,12 @@ final class PaiementController extends Controller
         ]);
     }
 
-    /** Direction : toujours autorisé. Parent : uniquement pour ses enfants. */
+    /** Direction et comptabilité : toujours autorisés. Parent : uniquement pour ses enfants. */
     private function authoriserReçu(Request $request, Paiement $paiement): void
     {
         $user = $request->user();
 
-        if (in_array($user?->role, [Role::SuperAdmin, Role::Directeur, Role::Censeur], true)) {
+        if (in_array($user?->role, [Role::SuperAdmin, Role::Directeur, Role::Censeur, Role::Comptable], true)) {
             return;
         }
 

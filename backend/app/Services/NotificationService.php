@@ -135,8 +135,8 @@ final class NotificationService
     }
 
     /**
-     * Notifie la direction d'une école précise (directeur, censeur), cloche et
-     * e-mail. Un dossier qui ne concerne qu'un client — abonnement refusé,
+     * Notifie l'administration d'une école précise (directeur, censeur,
+     * comptable), cloche et e-mail. Un dossier qui ne concerne qu'un client — abonnement refusé,
      * paiement validé — ne doit pas atteindre les autres écoles. Le périmètre
      * est levé pour la requête : cette méthode part d'une école précise, et le
      * compte qui déclenche l'envoi (souvent une direction) ne doit pas décider
@@ -161,7 +161,7 @@ final class NotificationService
         $utilisateurs = User::query()
             ->sansPerimetreEtablissement()
             ->where('etablissement_id', $etablissementId)
-            ->whereIn('role', [Role::Directeur->value, Role::Censeur->value])
+            ->whereIn('role', [Role::Directeur->value, Role::Censeur->value, Role::Comptable->value])
             ->get();
 
         foreach ($utilisateurs as $utilisateur) {

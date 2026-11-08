@@ -34,6 +34,14 @@ class DashboardController extends Controller
             return $this->tableauDeBordParent($user);
         }
 
+        // Le tableau de bord est pédagogique (moyennes, taux de réussite,
+        // bulletins) : le comptable n'y a pas sa place. Son écran est la caisse,
+        // et l'API le lui dit explicitement plutôt que de lui servir des
+        // chiffres qu'il ne doit pas lire.
+        if ($user?->hasRole(Role::Comptable)) {
+            abort(403, 'Le tableau de bord pédagogique est réservé à la direction et aux enseignants. Votre espace est la comptabilité.');
+        }
+
         $classesCount = Classe::count();
         $elevesCount = Eleve::count();
 

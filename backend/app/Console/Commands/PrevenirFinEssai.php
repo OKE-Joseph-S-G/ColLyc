@@ -28,11 +28,12 @@ final class PrevenirFinEssai extends Command
      *
      * L'enseignant n'en fait pas partie — il n'a rien à décider, et sept rappels
      * par semaine pendant toute la durée d'un essai le rendraient sourd à ceux
-     * qui comptent.
+     * qui comptent. Le comptable, lui, perd l'encaissement à l'échéance : il
+     * doit l'apprendre avant de se heurter au refus, pas après.
      *
      * @var list<string>
      */
-    private const ROLES_PREVENUS = [Role::Directeur->value, Role::Censeur->value];
+    private const ROLES_PREVENUS = [Role::Directeur->value, Role::Censeur->value, Role::Comptable->value];
 
     protected $signature = 'abonnements:prevenir-fin-essai {--jours=7 : Nombre de jours avant l\'échéance pour prévenir}';
 

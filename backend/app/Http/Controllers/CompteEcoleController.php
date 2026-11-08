@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\AuditService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * Comptes d'administration d'une école.
@@ -22,7 +23,10 @@ use Illuminate\Http\Request;
 final class CompteEcoleController extends Controller
 {
     /** Rôles visibles ici. */
-    private const RolesGeres = [Role::Directeur, Role::Censeur];
+    private const RolesGeres = [Role::Directeur, Role::Censeur, Role::Comptable];
+
+    /** Rôles que le directeur peut attribuer depuis cet écran. */
+    private const RolesAttribuables = [Role::Censeur, Role::Comptable];
 
     public function __construct(
         private readonly AuditService $audit,
@@ -46,10 +50,12 @@ final class CompteEcoleController extends Controller
     }
 
     /**
-     * Crée un compte censeur, avec mot de passe provisoire imposé.
+     * Crée un compte censeur ou comptable, avec mot de passe provisoire imposé.
      *
      * Créer un directeur depuis cet écran reviendrait à fabriquer un second
-     * titulaire du poste : le rôle n'est donc pas choisi, il est censeur.
+     * titulaire du poste : le rôle est donc limité aux deux postes que la
+     * direction délègue sans partager sa propre autorité. Le défaut reste
+     * censeur pour ne pas changer le geste historique.
      */
     public function store(Request $request): JsonResponse
     {
@@ -57,13 +63,16 @@ final class CompteEcoleController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:8'],
+            'role' => ['nullable', Rule::in(array_map(static fn (Role $role): string => $role->value, self::RolesAttribuables))],
         ]);
+
+        $role = Role::from($donnees['role'] ?? Role::Censeur->value);
 
         $compte = User::query()->create([
             'name' => $donnees['name'],
             'email' => mb_strtolower($donnees['email']),
             'password' => $donnees['password'],
-            'role' => Role::Censeur,
+            'role' => $role,
             'etablissement_id' => $request->user()->etablissement_id,
             'doit_changer_mot_de_passe' => true,
         ]);
@@ -71,12 +80,12 @@ final class CompteEcoleController extends Controller
         $this->audit->compteEcoleCree(
             (int) $request->user()->etablissement_id,
             $request->user(),
-            'Compte censeur créé pour '.$compte->name.' ('.$compte->email.').',
+            'Compte '.$role->label().' créé pour '.$compte->name.' ('.$compte->email.').',
         );
 
         return response()->json([
             'data' => $this->compteRessource($compte),
-            'message' => 'Compte censeur créé. Le mot de passe devra être changé à la première connexion.',
+            'message' => 'Compte '.$role->label().' créé. Le mot de passe devra être changé à la première connexion.',
         ], 201);
     }
 

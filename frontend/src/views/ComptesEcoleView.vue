@@ -15,8 +15,15 @@ const erreur = ref('')
 
 const creationOuvert = ref(false)
 const enCours = ref(false)
-const formulaire = reactive({ name: '', email: '', password: '' })
+const formulaire = reactive({ name: '', email: '', password: '', role: 'censeur' })
 const erreurForm = ref('')
+
+const rolesDisponibles = [
+  { valeur: 'censeur', libelle: 'Censeur / Surveillant général', description: 'Valide les notes et suit la discipline.' },
+  { valeur: 'comptable', libelle: 'Comptable', description: 'Encaisse les frais, relance les impayés et tient la caisse.' },
+]
+
+const libelleRole = computed(() => formulaire.role === 'comptable' ? 'comptable' : 'censeur')
 
 const reinitOuvert = ref(false)
 const compteReinit = ref(null)
@@ -36,7 +43,7 @@ async function charger () {
 }
 
 function ouvrirCreation () {
-  Object.assign(formulaire, { name: '', email: '', password: '' })
+  Object.assign(formulaire, { name: '', email: '', password: '', role: 'censeur' })
   erreurForm.value = ''
   creationOuvert.value = true
 }
@@ -47,7 +54,7 @@ async function creer () {
   try {
     await api.post('/comptes-ecole', { ...formulaire })
     creationOuvert.value = false
-    toastSucces('Compte censeur créé. Le mot de passe provisoire doit être communiqué en main propre.')
+    toastSucces(`Compte ${libelleRole.value} créé. Le mot de passe provisoire doit être communiqué en main propre.`)
     await charger()
   } catch (e) {
     erreurForm.value = e.message
@@ -100,8 +107,9 @@ onMounted(charger)
           <UserCog class="w-6 h-6 text-slate-400" /> Comptes de l'école
         </h1>
         <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Les comptes d'administration du collège. C'est ici que naît le compte censeur, sans lequel
-          personne ne peut valider une note saisie par un enseignant.
+          Les comptes d'administration du collège : le censeur, qui valide les notes et suit la
+          discipline, et le comptable, qui encaisse les frais et tient la caisse. Ces comptes
+          naissent ici, jamais par le support.
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -109,7 +117,7 @@ onMounted(charger)
           <RefreshCw class="w-4 h-4" :class="chargement && 'animate-spin'" /> Rafraîchir
         </button>
         <button class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white transition-colors" @click="ouvrirCreation">
-          <Plus class="w-4 h-4" /> Nouveau censeur
+          <Plus class="w-4 h-4" /> Nouveau compte
         </button>
       </div>
     </div>
@@ -163,11 +171,26 @@ onMounted(charger)
       </div>
     </div>
 
-    <!-- Création d'un compte censeur -->
-    <UiModal :ouvert="creationOuvert" @fermer="!enCours && (creationOuvert = false)" titre="Nouveau compte censeur" sous-titre="Le rôle est fixe : seul un censeur peut être créé ici">
+    <!-- Création d'un compte censeur ou comptable -->
+    <UiModal :ouvert="creationOuvert" @fermer="!enCours && (creationOuvert = false)" titre="Nouveau compte d'administration" sous-titre="Choisissez le poste : censeur ou comptable. La direction reste unique.">
       <form class="space-y-4" @submit.prevent="creer">
         <div v-if="erreurForm" class="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-3 py-2">
           <p class="text-xs font-bold text-red-700 dark:text-red-300">{{ erreurForm }}</p>
+        </div>
+        <div class="grid gap-2 sm:grid-cols-2">
+          <button
+            v-for="r in rolesDisponibles"
+            :key="r.valeur"
+            type="button"
+            class="rounded-xl border px-3 py-3 text-left transition-colors"
+            :class="formulaire.role === r.valeur
+              ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10'
+              : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'"
+            @click="formulaire.role = r.valeur"
+          >
+            <span class="block text-sm font-bold text-slate-800 dark:text-slate-100">{{ r.libelle }}</span>
+            <span class="block text-[11px] leading-relaxed text-slate-500 dark:text-slate-400 mt-0.5">{{ r.description }}</span>
+          </button>
         </div>
         <label class="block">
           <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Nom complet</span>
@@ -180,7 +203,7 @@ onMounted(charger)
         <label class="block">
           <span class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Mot de passe provisoire</span>
           <input v-model="formulaire.password" type="text" required minlength="8" class="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-emerald-500/40" />
-          <span class="mt-1 block text-[11px] text-slate-400">8 caractères minimum. Le censeur devra le changer à la première connexion.</span>
+          <span class="mt-1 block text-[11px] text-slate-400">8 caractères minimum. Le {{ libelleRole }} devra le changer à la première connexion.</span>
         </label>
       </form>
       <template #pied>

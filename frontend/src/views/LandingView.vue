@@ -211,13 +211,13 @@ function fermerMenu () {
           <div class="hidden items-center gap-2.5 lg:flex">
             <RouterLink
               to="/login"
-              class="rounded-xl border border-white/10 px-4 py-2.5 text-sm font-bold text-slate-200 transition-colors hover:border-white/20 hover:bg-white/5 hover:text-white"
+              class="rounded-xl border border-white/10 px-4 py-2.5 text-sm font-bold text-slate-200 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:border-white/20 hover:bg-white/5 hover:text-white active:scale-95"
             >
               Se connecter
             </RouterLink>
             <RouterLink
               to="/inscription-ecole"
-              class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/25 transition-colors hover:from-emerald-400 hover:to-teal-500"
+              class="group inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/25 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:from-emerald-400 hover:to-teal-500 hover:shadow-xl hover:shadow-emerald-500/40 active:scale-95"
             >
               Essayer gratuitement
               <ArrowRight class="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
@@ -256,8 +256,8 @@ function fermerMenu () {
             <a href="#tarifs" class="block rounded-xl px-4 py-3 text-sm font-semibold text-slate-200 hover:bg-white/5" @click="fermerMenu">Tarifs</a>
             <a href="#faq" class="block rounded-xl px-4 py-3 text-sm font-semibold text-slate-200 hover:bg-white/5" @click="fermerMenu">FAQ</a>
             <div class="mt-2 grid gap-2 border-t border-white/10 pt-3">
-              <RouterLink to="/login" class="rounded-xl border border-white/10 px-4 py-3 text-center text-sm font-bold text-slate-200" @click="fermerMenu">Se connecter</RouterLink>
-              <RouterLink to="/inscription-ecole" class="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-3 text-center text-sm font-bold text-white" @click="fermerMenu">Essayer gratuitement</RouterLink>
+              <RouterLink to="/login" class="rounded-xl border border-white/10 px-4 py-3 text-center text-sm font-bold text-slate-200 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:border-white/20 hover:bg-white/5 hover:text-white active:scale-95" @click="fermerMenu">Se connecter</RouterLink>
+              <RouterLink to="/inscription-ecole" class="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-3 text-center text-sm font-bold text-white shadow-lg shadow-emerald-600/20 transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:from-emerald-400 hover:to-teal-500 hover:shadow-xl hover:shadow-emerald-500/40 active:scale-95" @click="fermerMenu">Essayer gratuitement</RouterLink>
             </div>
           </div>
         </transition>

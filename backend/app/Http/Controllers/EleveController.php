@@ -283,7 +283,8 @@ final class EleveController extends Controller
 
         $eleve->load('inscriptions.classe');
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $nouvelleClasse->etablissement_id,
             'Changement de classe',
             "{$eleve->prenoms} {$eleve->nom} rejoint désormais la classe {$nouvelleClasse->nom}.",
             'repeat',
@@ -312,12 +313,20 @@ final class EleveController extends Controller
             $message = "{$nomEleve} vient d'être inscrit(e) en {$derniereInscription->classe->nom}.";
             $details['Classe'] = $derniereInscription->classe->nom;
 
-            $this->notifications->notifierDirection($titre, $message, 'user-plus', 'succes', $details);
+            $this->notifications->notifierDirectionDeLEtablissement(
+                $eleve->etablissement_id,
+                $titre,
+                $message,
+                'user-plus',
+                'succes',
+                $details,
+            );
 
             return;
         }
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $eleve->etablissement_id,
             'Nouvel élève ajouté',
             "{$nomEleve} a été ajouté au registre des élèves.",
             'user-plus',

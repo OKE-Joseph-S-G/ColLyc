@@ -45,7 +45,8 @@ final class BulletinController extends Controller
         if ($bulletins->isNotEmpty()) {
             $bulletins->load('inscription.eleve');
 
-            $this->notifications->notifierDirection(
+            $this->notifications->notifierDirectionDeLEtablissement(
+                $classe->etablissement_id,
                 'Bulletins générés',
                 "{$bulletins->count()} bulletins ont été générés pour la classe {$classe->nom} (T{$trimestre->numero}).",
                 'file-text',

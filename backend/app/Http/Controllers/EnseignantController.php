@@ -230,7 +230,8 @@ final class EnseignantController extends Controller
 
         $matiereNom = $classeMatiere->matiere?->nom ?? 'la matière';
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $classe->etablissement_id,
             $enseignantId === null ? 'Enseignant détaché' : 'Enseignant affecté',
             $enseignantId === null
                 ? "{$matiereNom} de la classe {$classe->nom} n'a plus d'enseignant."
@@ -319,7 +320,8 @@ final class EnseignantController extends Controller
             }
         }
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $classe->etablissement_id,
             $enseignantId === null ? 'Professeur principal retiré' : 'Professeur principal désigné',
             $enseignantId === null
                 ? "La classe {$classe->nom} n'a plus de professeur principal."
@@ -501,7 +503,8 @@ final class EnseignantController extends Controller
         }
 
         if (count($modifs) > 0) {
-            $this->notifications->notifierDirection(
+            $this->notifications->notifierDirectionDeLEtablissement(
+                $classe->etablissement_id,
                 'Affectations mises à jour',
                 "Les affectations de la classe {$classe->nom} ont été enregistrées (".count($modifs).' changement(s)).',
                 'school',

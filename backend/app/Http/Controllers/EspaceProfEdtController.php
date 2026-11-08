@@ -479,7 +479,8 @@ final class EspaceProfEdtController extends Controller
         $date = $this->dateLisibleFr($valides['date']);
         $horaire = "{$valides['heure_debut']} - {$valides['heure_fin']}";
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $edt->classe?->etablissement_id ?? $enseignant->etablissement_id,
             'Nouveau rattrapage planifié',
             sprintf(
                 '%s a planifié un rattrapage : %s en %s le %s, de %s à %s.',

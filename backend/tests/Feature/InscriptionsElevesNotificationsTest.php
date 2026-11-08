@@ -47,6 +47,18 @@ class InscriptionsElevesNotificationsTest extends TestCase
             ->for(EtablissementFactory::etablissementDuScenario())
             ->create(['annee_scolaire_id' => $annee->id]);
 
+        // Une autre école et la plateforme ne doivent rien recevoir : une
+        // inscription ne concerne que l'établissement qui la saisit.
+        $autreEcole = EtablissementFactory::new()->create();
+        $directionAutreEcole = User::factory()->create([
+            'role' => Role::Directeur->value,
+            'etablissement_id' => $autreEcole->id,
+        ]);
+        $plateforme = User::factory()->create([
+            'role' => Role::SuperAdmin->value,
+            'etablissement_id' => null,
+        ]);
+
         $token = $this->login();
 
         $reponse = $this->withToken($token)->postJson('/api/v1/eleves', [
@@ -85,6 +97,14 @@ class InscriptionsElevesNotificationsTest extends TestCase
         // La direction a reçu une notification
         $this->assertDatabaseHas('notifications', [
             'notifiable_id' => $this->admin->id,
+        ]);
+
+        // Ni l'autre école ni la plateforme ne sont prévenues.
+        $this->assertDatabaseMissing('notifications', [
+            'notifiable_id' => $directionAutreEcole->id,
+        ]);
+        $this->assertDatabaseMissing('notifications', [
+            'notifiable_id' => $plateforme->id,
         ]);
     }
 

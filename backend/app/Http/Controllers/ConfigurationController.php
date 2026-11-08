@@ -8,6 +8,7 @@ use App\Models\ClasseMatiere;
 use App\Models\Evaluation;
 use App\Models\Matiere;
 use App\Models\Niveau;
+use App\Services\ContexteEtablissement;
 use App\Services\NotificationService;
 use App\Services\ProgrammeScolaireService;
 use Illuminate\Http\JsonResponse;
@@ -125,7 +126,8 @@ final class ConfigurationController extends Controller
             ],
         );
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            ContexteEtablissement::etablissementId(),
             'Matière créée',
             "La matière {$matiere->nom} a été ajoutée au référentiel.",
             'apprentissage',
@@ -153,7 +155,8 @@ final class ConfigurationController extends Controller
 
         $matiere->delete();
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            ContexteEtablissement::etablissementId(),
             'Matière supprimée',
             "La matière {$matiere->nom} a été retirée du référentiel.",
             'apprentissage',
@@ -203,7 +206,8 @@ final class ConfigurationController extends Controller
 
         $this->programme->synchroniserNiveau($niveau);
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            ContexteEtablissement::etablissementId(),
             'Matière ajoutée au programme',
             "La matière {$matiere->nom} ({$niveau->nom}) a été ajoutée au programme officiel et appliquée aux classes du niveau.",
             'apprentissage',
@@ -240,7 +244,8 @@ final class ConfigurationController extends Controller
 
         $ligne = $niveau->matieres()->where('matieres.id', $matiere->id)->first()?->pivot;
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            ContexteEtablissement::etablissementId(),
             'Coefficient modifié',
             "Le coefficient de {$matiere->nom} passe à {$valides['coefficient']} en {$niveau->nom}.",
             'apprentissage',
@@ -276,7 +281,8 @@ final class ConfigurationController extends Controller
 
         $this->programme->retirerMatiereDuNiveau($niveau, $matiere);
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            ContexteEtablissement::etablissementId(),
             'Matière retirée du programme',
             "La matière {$matiere->nom} a été retirée du programme de {$niveau->nom}.",
             'apprentissage',

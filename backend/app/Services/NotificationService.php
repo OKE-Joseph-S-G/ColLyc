@@ -15,35 +15,6 @@ use Illuminate\Support\Facades\Log;
 final class NotificationService
 {
     /**
-     * Notifie l'équipe de direction (super admin, directeur, censeur) via les
-     * canaux configurés (base de données + email). Les échecs de livraison
-     * (ex. SMTP indisponible) sont journalisés sans faire échouer la requête.
-     *
-     * @param  array<string, string|int>  $details
-     */
-    public function notifierDirection(
-        string $titre,
-        string $message,
-        string $icone = 'bell',
-        string $type = 'info',
-        array $details = [],
-    ): void {
-        $roles = [Role::SuperAdmin, Role::Directeur, Role::Censeur];
-
-        $utilisateurs = User::query()
-            ->whereIn('role', array_column($roles, 'value'))
-            ->get();
-
-        foreach ($utilisateurs as $utilisateur) {
-            try {
-                $utilisateur->notify(new CollycNotification($titre, $message, $icone, $type, $details));
-            } catch (\Throwable $e) {
-                Log::warning("Notification non livrée à {$utilisateur->email} : {$e->getMessage()}");
-            }
-        }
-    }
-
-    /**
      * Notifie les comptes parents/tuteurs rattachés aux élèves fournis
      * (liaison manuelle, email de tuteur ou téléphone de tuteur).
      * Si aucune cible ne peut être résolue, aucun parent n'est notifié.
@@ -134,10 +105,11 @@ final class NotificationService
     /**
      * Notifie l'administration ColLyc (comptes SuperAdmin) : cloche et e-mail.
      *
-     * Séparé de `notifierDirection()`, qui prévient aussi les directions de
-     * toutes les écoles. Un dossier proprement commercial — une demande de
-     * réabonnement à contrôler — ne concerne que la plateforme ; l'annoncer à
-     * chaque directeur du pays exposerait une information qui n'est pas à lui.
+     * Séparé de `notifierDirectionDeLEtablissement()`, qui ne prévient que la
+     * direction de l'école concernée. Un dossier proprement commercial — une
+     * demande de réabonnement à contrôler — ne concerne que la plateforme ;
+     * l'annoncer à chaque directeur du pays exposerait une information qui
+     * n'est pas à lui.
      *
      * @param  array<string, string|int>  $details
      */
@@ -164,23 +136,28 @@ final class NotificationService
 
     /**
      * Notifie la direction d'une école précise (directeur, censeur), cloche et
-     * e-mail. `notifierDirection()` prévient toutes les écoles : pour un
-     * dossier qui ne concerne qu'un client — abonnement refusé, paiement
-     * validé — il faut cibler, sinon chaque école reçoit les nouvelles des
-     * autres. Le périmètre est levé pour la requête : cette méthode part d'une
-     * école précise, et le compte qui déclenche l'envoi (souvent une direction)
-     * ne doit pas décider qui, dans une autre école, a le droit d'être prévenu.
+     * e-mail. Un dossier qui ne concerne qu'un client — abonnement refusé,
+     * paiement validé — ne doit pas atteindre les autres écoles. Le périmètre
+     * est levé pour la requête : cette méthode part d'une école précise, et le
+     * compte qui déclenche l'envoi (souvent une direction) ne doit pas décider
+     * qui, dans une autre école, a le droit d'être prévenu.
      *
      * @param  array<string, string|int>  $details
      */
     public function notifierDirectionDeLEtablissement(
-        int $etablissementId,
+        ?int $etablissementId,
         string $titre,
         string $message,
         string $icone = 'bell',
         string $type = 'info',
         array $details = [],
     ): void {
+        // Aucun établissement à cibler (console, seed, compte plateforme) :
+        // il n'y a pas de direction d'école à prévenir.
+        if ($etablissementId === null) {
+            return;
+        }
+
         $utilisateurs = User::query()
             ->sansPerimetreEtablissement()
             ->where('etablissement_id', $etablissementId)

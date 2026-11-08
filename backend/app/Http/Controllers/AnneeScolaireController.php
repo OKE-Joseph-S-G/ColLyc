@@ -54,7 +54,8 @@ final class AnneeScolaireController extends Controller
             $this->activer($annee);
         }
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $annee->etablissement_id,
             'Année scolaire créée',
             "L'année scolaire {$annee->libelle} a été ajoutée avec ses trois trimestres.",
             'calendar',
@@ -93,7 +94,8 @@ final class AnneeScolaireController extends Controller
 
         $annee->update($valides);
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $annee->etablissement_id,
             'Année scolaire modifiée',
             "L'année scolaire {$annee->libelle} a été mise à jour.",
             'calendar',

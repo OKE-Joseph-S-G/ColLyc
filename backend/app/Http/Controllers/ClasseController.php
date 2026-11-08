@@ -108,7 +108,8 @@ final class ClasseController extends Controller
         // Copie automatique des matières + coefficients officiels du niveau
         $this->programme->initialiserPourClasse($classe);
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $etablissementId,
             'Nouvelle classe créée',
             "La classe {$classe->nom} a été créée et son programme officiel initialisé.",
             'school',
@@ -141,7 +142,8 @@ final class ClasseController extends Controller
             'etablissement_id' => $etablissementId,
         ]);
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $etablissementId,
             'Classe modifiée',
             "Les informations de la classe {$classe->nom} ont été mises à jour.",
             'school',
@@ -170,7 +172,8 @@ final class ClasseController extends Controller
 
         $classe->delete();
 
-        $this->notifications->notifierDirection(
+        $this->notifications->notifierDirectionDeLEtablissement(
+            $classe->etablissement_id,
             'Classe supprimée',
             "La classe {$classe->nom} a été supprimée de l'établissement.",
             'school',

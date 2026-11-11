@@ -17,7 +17,16 @@ const routes = [
   { path: '/espace', name: 'espace', component: () => import('../views/EspaceParentView.vue') },
   { path: '/espace-prof', name: 'espace-prof', component: () => import('../views/EspaceProfView.vue') },
   { path: '/espace-prof/cours', name: 'espace-prof-cours', component: () => import('../views/ProfCoursView.vue') },
-  { path: '/espace-comptable', name: 'espace-comptable', component: () => import('../views/EspaceComptableView.vue') },
+  {
+    path: '/espace-comptable',
+    component: () => import('../views/EspaceComptableView.vue'),
+    children: [
+      { path: '', name: 'espace-comptable', component: () => import('../views/comptable/ComptableTableauView.vue') },
+      { path: 'encaissements', name: 'espace-comptable-encaissements', component: () => import('../views/comptable/ComptableEncaissementsView.vue') },
+      { path: 'impayes', name: 'espace-comptable-impayes', component: () => import('../views/comptable/ComptableImpayesView.vue') },
+      { path: 'depenses', name: 'espace-comptable-depenses', component: () => import('../views/comptable/ComptableDepensesView.vue') },
+    ],
+  },
   { path: '/calendrier', name: 'calendrier', component: () => import('../views/CalendrierScolaireView.vue') },
   { path: '/emploi-du-temps', name: 'emploi-du-temps', component: () => import('../views/EmploiDuTempsView.vue') },
   { path: '/', name: 'accueil-public', component: () => import('../views/LandingView.vue'), meta: { publique: true } },
@@ -80,13 +89,17 @@ router.beforeEach((vers) => {
     return { name: 'espace' }
   }
 
+  // L'espace comptable est éclaté en plusieurs écrans : ils forment un même
+  // périmètre, reconnu ici par le préfixe d'adresse.
+  const estEspaceComptable = vers.path === '/espace-comptable' || vers.path.startsWith('/espace-comptable/')
+
   // Le comptable n'a pas à ouvrir les écrans pédagogiques : son périmètre est
   // la caisse. L'API lui ferme déjà ces routes, autant ne pas l'y conduire.
-  if (estComptable() && !['espace-comptable', 'profil', 'changer-mot-de-passe'].includes(vers.name)) {
+  if (estComptable() && !estEspaceComptable && vers.name !== 'profil' && vers.name !== 'changer-mot-de-passe') {
     return { name: 'espace-comptable' }
   }
 
-  if (vers.name === 'espace-comptable' && !['comptable', 'directeur'].includes(state.user?.role)) return accueil()
+  if (estEspaceComptable && !['comptable', 'directeur'].includes(state.user?.role)) return accueil()
 
   if (!estParent() && vers.name === 'espace') return accueil()
 })

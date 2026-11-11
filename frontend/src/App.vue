@@ -14,6 +14,7 @@ import {
   ClipboardList, UserCheck, UserPlus, CalendarDays, ListChecks, CalendarClock,
   Building2, BarChart3, CreditCard, Clock, History, UserCog, LifeBuoy,
   ClipboardCheck, MessageSquare, PanelLeftClose, PanelLeftOpen,
+  Receipt, TrendingDown,
 } from '@lucide/vue'
 
 const { state, logout, connecte, estPlateforme } = useAuth()
@@ -191,10 +192,15 @@ const liens = computed(() => {
   }
 
   // La caisse est un métier à part : le comptable ne voit ni notes, ni
-  // bulletins, ni calendrier. Son menu se limite à son espace et à son profil.
+  // bulletins, ni calendrier. Chaque écran de la caisse a son entrée ; les
+  // actions « Encaisser » et « Dépense » restent dans l'en-tête de l'espace.
   if (estComptable.value) {
     return [
-      { vers: '/espace-comptable', label: 'Espace comptable', icone: Wallet },
+      { vers: '/espace-comptable', label: 'Tableau de bord', icone: LayoutDashboard },
+      { vers: '/espace-comptable/encaissements', label: 'Encaissements', icone: Receipt },
+      { vers: '/espace-comptable/impayes', label: 'Impayés', icone: AlertTriangle },
+      { vers: '/espace-comptable/depenses', label: 'Dépenses', icone: TrendingDown },
+      { separateur: true, label: 'Compte' },
       { vers: '/profil', label: 'Mon profil', icone: Settings },
     ]
   }
@@ -257,6 +263,12 @@ const initiale = computed(() => {
   const n = state.user?.nom_complet ?? state.user?.name ?? 'A'
   return n.charAt(0).toUpperCase()
 })
+
+// Les entrées de menu se comparent au chemin courant, sans tenir compte des
+// filtres éventuels portés par l'adresse.
+function estLienActif (lien) {
+  return Boolean(lien.vers) && route.path === lien.vers
+}
 
 async function seDeconnecter () {
   await logout()
@@ -324,20 +336,20 @@ async function seDeconnecter () {
                 :to="lien.vers"
                 class="relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors"
                 :class="[
-                  route.path === lien.vers ? 'text-white' : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50',
+                  estLienActif(lien) ? 'text-white' : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50',
                   sidebarReplie ? 'lg:justify-center lg:px-0' : '',
                 ]"
                 @click="sidebarOpen = false"
               >
                 <motion.span
-                  v-if="route.path === lien.vers"
+                  v-if="estLienActif(lien)"
                   layoutId="nav-pill"
                   class="absolute inset-0 rounded-xl bg-gradient-to-r from-emerald-600/90 to-teal-600/80 shadow-lg shadow-emerald-600/30"
                   :transition="{ type: 'spring', stiffness: 400, damping: 32 }"
                 />
-                <component :is="lien.icone" class="w-5 h-5 shrink-0 relative z-10" :class="route.path === lien.vers ? 'text-white' : 'text-slate-500' " />
+                <component :is="lien.icone" class="w-5 h-5 shrink-0 relative z-10" :class="estLienActif(lien) ? 'text-white' : 'text-slate-500' " />
                 <span class="relative z-10" :class="sidebarReplie ? 'lg:hidden' : ''">{{ lien.label }}</span>
-                <Sparkles v-if="route.path === lien.vers && !sidebarReplie" class="w-3.5 h-3.5 relative z-10 ml-auto text-emerald-200/80" />
+                <Sparkles v-if="estLienActif(lien) && !sidebarReplie" class="w-3.5 h-3.5 relative z-10 ml-auto text-emerald-200/80" />
               </RouterLink>
             </template>
 
@@ -593,17 +605,14 @@ async function seDeconnecter () {
         <main ref="mainZone" class="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8" @click="userMenuOpen = false; notifOuvert = false">
           <div class="max-w-7xl mx-auto">
             <RouterView v-slot="{ Component }">
-              <AnimatePresence mode="wait" :initial="false">
-                <motion.div
-                  :key="route.path"
-                  :initial="{ opacity: 0, y: 22 }"
-                  :animate="{ opacity: 1, y: 0 }"
-                  :exit="{ opacity: 0, y: -14, transition: { duration: 0.22, ease: 'easeIn' } }"
-                  :transition="{ type: 'spring', stiffness: 160, damping: 24 }"
-                >
-                  <component :is="Component" />
-                </motion.div>
-              </AnimatePresence>
+              <motion.div
+                :key="route.path"
+                :initial="{ opacity: 0, y: 22 }"
+                :animate="{ opacity: 1, y: 0 }"
+                :transition="{ type: 'spring', stiffness: 160, damping: 24 }"
+              >
+                <component :is="Component" />
+              </motion.div>
             </RouterView>
           </div>
         </main>

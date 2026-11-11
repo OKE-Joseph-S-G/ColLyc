@@ -3,11 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion-v'
 import { useAuth } from '../stores/auth.js'
+import { useComptabilite } from '../composables/useComptabilite.js'
 import { api } from '../services/api.js'
 import UiModal from '../components/ui/UiModal.vue'
 import { Mail, Lock, Loader2, ArrowRight, School, ShieldCheck, TrendingUp, AlertTriangle, KeyRound, CheckCircle2 } from '@lucide/vue'
 
 const { login, accueil } = useAuth()
+const { reinitialiser: reinitialiserComptabilite } = useComptabilite()
 const router = useRouter()
 
 const identifiant = ref('admin@collyc.bj')
@@ -127,6 +129,9 @@ async function soumettre () {
   chargement.value = true
   try {
     await login(identifiant.value, password.value)
+    // Une session précédente a pu laisser la caisse d'une autre école en
+    // mémoire : on repart d'un état vierge avant d'ouvrir le nouvel espace.
+    reinitialiserComptabilite()
     router.push(accueil())
   } catch (e) {
     erreur.value = e.message

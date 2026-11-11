@@ -1,12 +1,19 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { motion } from 'motion-v'
 import { useAuth } from '../stores/auth.js'
 import { Lock, KeyRound, Loader2, ArrowRight, School, AlertTriangle } from '@lucide/vue'
 
-const { premiereConnexion, accueil } = useAuth()
+const { state, premiereConnexion, accueil } = useAuth()
 const router = useRouter()
+
+// Le mot de passe provisoire n'a pas la même origine selon le compte : la
+// famille reçoit le matricule de l'enfant, le personnel un mot de passe qui lui
+// a été communiqué.
+const origineProvisoire = computed(() => state.user?.role === 'parent'
+  ? 'Première connexion : votre mot de passe provisoire était le matricule de votre enfant.'
+  : 'Première connexion : utilisez le mot de passe provisoire qui vous a été communiqué, puis choisissez le vôtre.')
 
 const motDePasse = ref('')
 const confirmation = ref('')
@@ -53,7 +60,7 @@ async function soumettre () {
             </div>
             <h1 class="text-2xl font-black tracking-tight text-white">Définissez votre mot de passe</h1>
             <p class="text-sm text-slate-400 mt-2 font-medium">
-              Première connexion : votre mot de passe provisoire était le matricule de votre enfant.
+              {{ origineProvisoire }}
             </p>
           </div>
 

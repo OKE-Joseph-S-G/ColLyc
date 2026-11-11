@@ -33,7 +33,7 @@ describe('store auth — aiguillage d\'accueil', () => {
     auth.state.user = { role: 'enseignant' }
 
     expect(auth.estParent()).toBe(false)
-    expect(auth.accueil()).toBe('/dashboard')
+    expect(auth.accueil()).toBe('/tableau-de-bord')
   })
 
   it('considère "connecte" vrai uniquement avec un utilisateur et un jeton', () => {

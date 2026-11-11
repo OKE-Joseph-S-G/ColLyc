@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureUserHasRole;
+use App\Http\Middleware\EnTetesSecurite;
 use App\Http\Middleware\ExigerAbonnementActif;
 use App\Http\Middleware\ExigerChangementMotDePasse;
 use App\Http\Middleware\PlafondDeScolarite;
@@ -18,6 +19,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Global plutôt que limité au groupe « api » : une URL inconnue
+        // n'entre dans aucun groupe, et c'est justement la réponse 404 qui
+        // annonçait la version de PHP à un attaquant.
+        $middleware->append(EnTetesSecurite::class);
+
         $middleware->alias([
             'role' => EnsureUserHasRole::class,
             'mot-de-passe-change' => ExigerChangementMotDePasse::class,

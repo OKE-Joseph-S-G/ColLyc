@@ -280,13 +280,14 @@ final class AuthController extends Controller
     /** Met à jour le profil (nom, email, téléphone) de l'utilisateur connecté. */
     public function updateProfile(Request $request): JsonResponse
     {
+        $user = $request->user();
+
         $donnees = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'string', 'max:255', Rule::unique('users', 'email')->ignore($request->user()->id)],
+            'email' => ['required', 'email', 'string', 'max:255', Rule::unique('users', 'email')->ignore(auth()->id())],
             'telephone' => ['nullable', 'string', 'max:30'],
         ]);
 
-        $user = $request->user();
         $ancienEmail = mb_strtolower((string) $user->email);
         $nouvelEmail = mb_strtolower($donnees['email']);
         $user->name = $donnees['name'];

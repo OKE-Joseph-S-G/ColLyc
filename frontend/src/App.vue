@@ -14,7 +14,7 @@ import {
   ClipboardList, UserCheck, UserPlus, CalendarDays, ListChecks, CalendarClock,
   Building2, BarChart3, CreditCard, Clock, History, UserCog, LifeBuoy,
   ClipboardCheck, MessageSquare, PanelLeftClose, PanelLeftOpen,
-  Receipt, TrendingDown,
+  Receipt, TrendingDown, FileCheck,
 } from '@lucide/vue'
 
 const { state, logout, connecte, estPlateforme } = useAuth()
@@ -186,7 +186,14 @@ const liens = computed(() => {
   if (estParent) {
     return [
       { vers: '/espace', label: 'Mes enfants', icone: Users },
+      { vers: '/espace/bulletins', label: 'Bulletins', icone: FileText },
+      { vers: '/espace/scolarite', label: 'Scolarité', icone: Wallet },
+      { vers: '/espace/alertes', label: 'Alertes', icone: AlertTriangle },
+      { vers: '/espace/recap', label: 'Récap annuel', icone: FileCheck },
+      { vers: '/espace/palmares', label: 'Palmarès', icone: Trophy },
+      { separateur: true, label: 'Communication' },
       { vers: '/messagerie', label: 'Annonces', icone: MessageSquare },
+      { separateur: true, label: 'Compte' },
       { vers: '/profil', label: 'Mon profil', icone: Settings },
     ]
   }

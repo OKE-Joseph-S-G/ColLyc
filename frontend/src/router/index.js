@@ -14,7 +14,18 @@ const routes = [
   { path: '/plateforme/comptes', name: 'plateforme-comptes', component: () => import('../views/PlateformeComptesView.vue') },
   { path: '/plateforme/support', name: 'plateforme-support', component: () => import('../views/PlateformeSupportView.vue') },
   { path: '/changer-mot-de-passe', name: 'changer-mot-de-passe', component: () => import('../views/ChangerMotDePasseView.vue') },
-  { path: '/espace', name: 'espace', component: () => import('../views/EspaceParentView.vue') },
+  {
+    path: '/espace',
+    component: () => import('../views/EspaceParentView.vue'),
+    children: [
+      { path: '', name: 'espace', component: () => import('../views/parent/ParentTableauView.vue') },
+      { path: 'bulletins', name: 'espace-bulletins', component: () => import('../views/parent/ParentBulletinsView.vue') },
+      { path: 'scolarite', name: 'espace-scolarite', component: () => import('../views/parent/ParentScolariteView.vue') },
+      { path: 'alertes', name: 'espace-alertes', component: () => import('../views/parent/ParentAlertesView.vue') },
+      { path: 'recap', name: 'espace-recap', component: () => import('../views/parent/ParentRecapView.vue') },
+      { path: 'palmares', name: 'espace-palmares', component: () => import('../views/parent/ParentPalmaresView.vue') },
+    ],
+  },
   { path: '/espace-prof', name: 'espace-prof', component: () => import('../views/EspaceProfView.vue') },
   { path: '/espace-prof/cours', name: 'espace-prof-cours', component: () => import('../views/ProfCoursView.vue') },
   {
@@ -85,7 +96,11 @@ router.beforeEach((vers) => {
 
   if (!estPlateforme() && vers.path.startsWith('/plateforme')) return accueil()
 
-  if (estParent() && vers.name !== 'espace' && vers.name !== 'messagerie' && vers.name !== 'profil' && vers.name !== 'changer-mot-de-passe') {
+  // L'espace famille est éclaté en plusieurs écrans : ils forment un même
+  // périmètre, reconnu ici par le préfixe d'adresse.
+  const estEspaceParent = vers.path === '/espace' || vers.path.startsWith('/espace/')
+
+  if (estParent() && !estEspaceParent && vers.name !== 'messagerie' && vers.name !== 'profil' && vers.name !== 'changer-mot-de-passe') {
     return { name: 'espace' }
   }
 
@@ -101,5 +116,5 @@ router.beforeEach((vers) => {
 
   if (estEspaceComptable && !['comptable', 'directeur'].includes(state.user?.role)) return accueil()
 
-  if (!estParent() && vers.name === 'espace') return accueil()
+  if (!estParent() && estEspaceParent) return accueil()
 })

@@ -36,10 +36,23 @@ export function useAuth () {
   const connecte = () => Boolean(state.user && api.jeton())
 
   async function login (identifiant, password) {
-    const donnees = await api.post('/auth/login', { identifiant, password })
-    localStorage.setItem('collyc_token', donnees.token)
-    localStorage.setItem('collyc_user', JSON.stringify(donnees.user))
-    state.user = donnees.user
+    try {
+      const donnees = await api.post('/auth/login', { identifiant, password })
+      localStorage.setItem('collyc_token', donnees.token)
+      localStorage.setItem('collyc_user', JSON.stringify(donnees.user))
+      state.user = donnees.user
+    } catch (e) {
+      // Premier accès avec un mot de passe provisoire : l'API répond 403 mais
+      // livre un jeton restreint et le compte, précisément pour permettre le
+      // changement. C'est une étape du parcours, pas un échec de connexion.
+      if (e.payload?.doit_changer_mot_de_passe && e.payload?.token) {
+        localStorage.setItem('collyc_token', e.payload.token)
+        localStorage.setItem('collyc_user', JSON.stringify(e.payload.user))
+        state.user = e.payload.user
+        return
+      }
+      throw e
+    }
   }
 
   async function inscription (donnees) {

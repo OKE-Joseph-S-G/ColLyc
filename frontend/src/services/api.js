@@ -54,7 +54,14 @@ async function request (chemin, { method = 'GET', body } = {}) {
       ?? payload.message
       ?? Object.values(payload.errors ?? {}).flat()[0]
       ?? `Erreur ${reponse.status}`
-    throw new Error(message)
+
+    // Le payload reste attaché : la connexion d'un compte à mot de passe
+    // provisoire répond 403 avec un jeton restreint, ce que le store doit
+    // pouvoir distinguer d'un vrai refus.
+    const erreur = new Error(message)
+    erreur.statut = reponse.status
+    erreur.payload = payload
+    throw erreur
   }
 
   return contentType.includes('json') ? reponse.json() : reponse.blob()

@@ -20,7 +20,10 @@ return [
 
     'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
         '%s%s',
-        'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1',
+        // Ports locaux du frontend : le SPA est servi sur 5174 par Vite, et
+        // l'API sur 8000. Les deux hôtes doivent figurer ici pour que le
+        // navigateur reçoive le cookie de session au lieu d'un jeton Bearer.
+        'localhost,localhost:3000,localhost:5174,localhost:8000,127.0.0.1,127.0.0.1:5174,127.0.0.1:8000,::1',
         Sanctum::currentApplicationUrlWithPort(),
         // Sanctum::currentRequestHost(),
     ))),
@@ -50,7 +53,12 @@ return [
     |
     */
 
-    'expiration' => null,
+    /*
+    | 30 jours par défaut. Un jeton mobile volé ne reste donc pas éternellement
+    | valable ; les sessions navigateur, elles, suivent SESSION_LIFETIME.
+    */
+
+    'expiration' => (int) env('SANCTUM_EXPIRATION', 60 * 24 * 30),
 
     /*
     |--------------------------------------------------------------------------

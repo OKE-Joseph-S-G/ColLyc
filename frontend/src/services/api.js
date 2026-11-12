@@ -5,9 +5,18 @@
  * http://<ip-lan>:5174, un appel vers http://127.0.0.1:8000 est bloqué, car
  * 127.0.0.1 est un espace d'adresses plus privé que celui de l'origine. En
  * ciblant le même hôte, la requête reste dans le même espace et passe.
- * VITE_API_URL permet de surcharger ce comportement (build,.proxy, etc.).
+ * VITE_API_URL permet de surcharger ce comportement (proxy, tunnel, build).
+ *
+ * Authentification : le SPA n'a plus de jeton en localStorage. Sanctum pose un
+ * cookie de session HttpOnly, que le JavaScript ne peut pas lire ; seules les
+ * requêtes `credentials: 'include'` le transmettent. Chaque écriture porte le
+ * jeton CSRF de Sanctum (cookie XSRF-TOKEN → en-tête X-XSRF-TOKEN).
  */
-const API_BASE = import.meta.env.VITE_API_URL ?? `http://${window.location.hostname}:8000/api/v1`
+const API_BASE = (import.meta.env.VITE_API_URL ?? `http://${window.location.hostname}:8000/api/v1`)
+  .replace(/\/$/, '')
+
+/** Racine de l'API, sans le préfixe /api ou /api/v1, pour la route CSRF. */
+const API_ORIGINE = API_BASE.replace(/\/api(?:\/v1)?$/, '')
 
 /** Notifie la perte de session (401) à l'application, qui doit vider le store. */
 const abonnesSessionExpiree = new Set()
@@ -18,26 +27,67 @@ export function surSessionExpiree (rappel) {
 }
 
 function sessionExpiree () {
-  localStorage.removeItem('collyc_token')
   localStorage.removeItem('collyc_user')
 
   for (const rappel of abonnesSessionExpiree) rappel()
 }
 
-function token () {
-  return localStorage.getItem('collyc_token') ?? ''
+/** Lit un cookie du document. Retourne '' si les cookies sont inaccessibles. */
+function lireCookie (nom) {
+  if (typeof document === 'undefined' || !document.cookie) return ''
+
+  const prefixe = `${nom}=`
+
+  for (const morceau of document.cookie.split(';')) {
+    const net = morceau.trim()
+    if (net.startsWith(prefixe)) return decodeURIComponent(net.slice(prefixe.length))
+  }
+
+  return ''
 }
 
-async function request (chemin, { method = 'GET', body } = {}) {
+/** Demande un cookie CSRF neuf à Sanctum (utile avant toute écriture). */
+async function renouvelerCsrf () {
+  await fetch(`${API_ORIGINE}/sanctum/csrf-cookie`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  })
+}
+
+/**
+ * En-têtes communs. Le jeton CSRF n'est ajouté que s'il existe : une lecture
+ * (GET) n'en a pas besoin, et une écriture le réclame.
+ */
+function entetes (json = true) {
+  const xsrf = lireCookie('XSRF-TOKEN')
+
+  return {
+    ...(json ? { 'Content-Type': 'application/json' } : {}),
+    Accept: 'application/json',
+    ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {}),
+  }
+}
+
+async function request (chemin, { method = 'GET', body } = {}, reessai = true) {
+  const ecriture = method !== 'GET' && method !== 'HEAD'
+
+  // Premier appel d'une session : Sanctum doit d'abord poser son cookie CSRF,
+  // sinon Laravel répond 419 à la moindre écriture.
+  if (ecriture && !lireCookie('XSRF-TOKEN')) await renouvelerCsrf()
+
   const reponse = await fetch(`${API_BASE}${chemin}`, {
     method,
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      ...(token() ? { Authorization: `Bearer ${token()}` } : {}),
-    },
+    credentials: 'include',
+    headers: entetes(),
     body: body === undefined ? undefined : JSON.stringify(body),
   })
+
+  // Cookie CSRF périmé (session expirée côté serveur) : on en redemande un et
+  // on rejoue une seule fois, plutôt que d'afficher un 419 incompréhensible.
+  if (reponse.status === 419 && ecriture && reessai) {
+    await renouvelerCsrf()
+    return request(chemin, { method, body }, false)
+  }
 
   if (reponse.status === 401) {
     sessionExpiree()
@@ -73,14 +123,16 @@ export const api = {
   put: (chemin, corps) => request(chemin, { method: 'PUT', body: corps }),
   patch: (chemin, corps) => request(chemin, { method: 'PATCH', body: corps }),
   delete: (chemin) => request(chemin, { method: 'DELETE' }),
-  jeton: token,
 }
 
 /** Envoie un fichier multipart (FormData) authentifié. */
 export async function apiUpload (chemin, formData) {
+  if (!lireCookie('XSRF-TOKEN')) await renouvelerCsrf()
+
   const reponse = await fetch(`${API_BASE}${chemin}`, {
     method: 'POST',
-    headers: { Accept: 'application/json', ...(token() ? { Authorization: `Bearer ${token()}` } : {}) },
+    credentials: 'include',
+    headers: entetes(false),
     body: formData,
   })
 
@@ -100,7 +152,8 @@ export async function apiUpload (chemin, formData) {
 /** Télécharge un PDF authentifié et ouvre l'aperçu navigateur. */
 export async function ouvrirPdf (id) {
   const reponse = await fetch(`${API_BASE}/bulletins/${id}/pdf`, {
-    headers: { Authorization: `Bearer ${token()}` },
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
   })
 
   if (!reponse.ok) throw new Error('Impossible de générer le PDF.')
@@ -111,7 +164,8 @@ export async function ouvrirPdf (id) {
 
 export async function ouvrirPdfUrl (chemin) {
   const reponse = await fetch(`${API_BASE}${chemin}`, {
-    headers: { Authorization: `Bearer ${token()}` },
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
   })
 
   if (!reponse.ok) throw new Error('Impossible de générer le PDF.')
@@ -132,7 +186,8 @@ export async function ouvrirFichierUrl (chemin) {
  */
 export async function apiFichierUrl (chemin) {
   const reponse = await fetch(`${API_BASE}${chemin}`, {
-    headers: { Authorization: `Bearer ${token()}` },
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
   })
 
   if (reponse.status === 401) {
@@ -173,7 +228,8 @@ export function telechargerCsv (nomFichier, titres, lignes) {
 /** Télécharge un fichier (Excel/PDF) authentifié en tant qu'attachement. */
 export async function telechargerFichier (chemin, nomParDefaut) {
   const reponse = await fetch(`${API_BASE}${chemin}`, {
-    headers: { Authorization: `Bearer ${token()}` },
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
   })
 
   if (!reponse.ok) {

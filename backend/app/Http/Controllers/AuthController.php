@@ -9,14 +9,17 @@ use App\Models\Eleve;
 use App\Models\Enseignant;
 use App\Models\User;
 use App\Services\AuditService;
+use App\Services\SessionNavigateur;
 use App\Services\SmsService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 
 final class AuthController extends Controller
 {
@@ -32,6 +35,7 @@ final class AuthController extends Controller
     public function __construct(
         private readonly AuditService $audit,
         private readonly SmsService $sms,
+        private readonly SessionNavigateur $session,
     ) {}
 
     /**
@@ -85,27 +89,38 @@ final class AuthController extends Controller
         }
 
         // Mot de passe provisoire (matricule de l'enfant) : aucun accès complet
-        // n'est accordé tant que le changement n'a pas été fait. Un jeton restreint
-        // est tout de même émis pour permettre l'accès à /auth/premiere-connexion.
+        // n'est accordé tant que le changement n'a pas été fait. La session est
+        // ouverte malgré tout ; le middleware « mot-de-passe-change » ferme
+        // toutes les routes sauf le changement lui-même. Un jeton restreint est
+        // émis uniquement pour les clients hors navigateur (mobile).
         if ($user->doit_changer_mot_de_passe) {
             $this->audit->connexionReussie($user, $request);
-            $tokenLimite = $user->createToken($donnees['device_name'] ?? 'collyc-api', self::CAPACITES_CHANGEMENT_MDP);
 
-            return response()->json([
+            $charge = [
                 'erreur' => 'Changement de mot de passe requis.',
                 'doit_changer_mot_de_passe' => true,
                 'user' => new UserResource($user),
-                'token' => $tokenLimite->plainTextToken,
-            ], 403);
+            ];
+
+            if (! $this->session->ouvrir($request, $user)) {
+                $charge['token'] = $user->createToken(
+                    $donnees['device_name'] ?? 'collyc-api',
+                    self::CAPACITES_CHANGEMENT_MDP,
+                )->plainTextToken;
+            }
+
+            return response()->json($charge, 403);
         }
 
         $this->audit->connexionReussie($user, $request);
-        $token = $user->createToken($donnees['device_name'] ?? 'collyc-api');
 
-        return response()->json([
-            'user' => new UserResource($user),
-            'token' => $token->plainTextToken,
-        ]);
+        $charge = ['user' => new UserResource($user)];
+
+        if (! $this->session->ouvrir($request, $user)) {
+            $charge['token'] = $user->createToken($donnees['device_name'] ?? 'collyc-api')->plainTextToken;
+        }
+
+        return response()->json($charge);
     }
 
     /**
@@ -135,12 +150,15 @@ final class AuthController extends Controller
             'doit_changer_mot_de_passe' => false,
         ]);
 
-        $token = $user->createToken('collyc-inscription');
+        $charge = ['user' => new UserResource($user)];
 
-        return response()->json([
-            'user' => new UserResource($user),
-            'token' => $token->plainTextToken,
-        ], 201);
+        // Inscription depuis le navigateur : la session vaut connexion. Le
+        // mobile, lui, repart avec un jeton stocké dans son coffre sécurisé.
+        if (! $this->session->ouvrir($request, $user)) {
+            $charge['token'] = $user->createToken('collyc-inscription')->plainTextToken;
+        }
+
+        return response()->json($charge, 201);
     }
 
     /**
@@ -163,8 +181,24 @@ final class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $this->audit->deconnexion($request->user(), $request);
-        $request->user()->currentAccessToken()->delete();
+        $user = $request->user();
+
+        if ($user !== null) {
+            $this->audit->deconnexion($user, $request);
+
+            // Session navigateur et jeton mobile ont des sorties différentes.
+            $jeton = $user->currentAccessToken();
+
+            if ($jeton instanceof PersonalAccessToken) {
+                $jeton->delete();
+            }
+        }
+
+        if ($request->hasSession()) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
         return response()->json(['message' => 'Déconnecté.']);
     }

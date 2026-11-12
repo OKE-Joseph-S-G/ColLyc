@@ -1,6 +1,10 @@
 import { reactive } from 'vue'
 import { api, surSessionExpiree } from '../services/api.js'
 
+// Le profil est gardé pour repeindre l'interface sans attendre le réseau. La
+// preuve de connexion, elle, est le cookie HttpOnly posé par Sanctum : elle
+// n'est jamais lisible depuis ce fichier. `verifierSession()` la valide au
+// démarrage et efface un profil devenu orphelin.
 const state = reactive({
   user: JSON.parse(localStorage.getItem('collyc_user') ?? 'null'),
 })
@@ -33,22 +37,42 @@ function accueil () {
 }
 
 export function useAuth () {
-  const connecte = () => Boolean(state.user && api.jeton())
+  // La session est un cookie HttpOnly : le store ne peut pas la lire, il fait
+  // confiance au profil chargé. Toute réponse 401 le vide via api.js.
+  const connecte = () => Boolean(state.user)
+
+  /**
+   * Valide la session auprès de l'API au démarrage.
+   *
+   * Sans cet appel, un profil resté en localStorage ferait croire à une
+   * connexion alors que le cookie a expiré : l'utilisateur verrait un écran
+   * vide jusqu'au premier refus 401.
+   */
+  async function verifierSession () {
+    if (!state.user) return
+
+    try {
+      const donnees = await api.get('/auth/me')
+      state.user = donnees.data
+      localStorage.setItem('collyc_user', JSON.stringify(state.user))
+    } catch {
+      // 401 déjà traité par api.js (surSessionExpiree vide le store).
+      state.user = null
+    }
+  }
 
   async function login (identifiant, password) {
     try {
       const donnees = await api.post('/auth/login', { identifiant, password })
-      localStorage.setItem('collyc_token', donnees.token)
-      localStorage.setItem('collyc_user', JSON.stringify(donnees.user))
       state.user = donnees.user
+      localStorage.setItem('collyc_user', JSON.stringify(donnees.user))
     } catch (e) {
       // Premier accès avec un mot de passe provisoire : l'API répond 403 mais
-      // livre un jeton restreint et le compte, précisément pour permettre le
+      // ouvre la session et livre le compte, précisément pour permettre le
       // changement. C'est une étape du parcours, pas un échec de connexion.
-      if (e.payload?.doit_changer_mot_de_passe && e.payload?.token) {
-        localStorage.setItem('collyc_token', e.payload.token)
-        localStorage.setItem('collyc_user', JSON.stringify(e.payload.user))
+      if (e.payload?.doit_changer_mot_de_passe && e.payload?.user) {
         state.user = e.payload.user
+        localStorage.setItem('collyc_user', JSON.stringify(e.payload.user))
         return
       }
       throw e
@@ -57,9 +81,8 @@ export function useAuth () {
 
   async function inscription (donnees) {
     const d = await api.post('/auth/register', donnees)
-    localStorage.setItem('collyc_token', d.token)
-    localStorage.setItem('collyc_user', JSON.stringify(d.user))
     state.user = d.user
+    localStorage.setItem('collyc_user', JSON.stringify(d.user))
   }
 
   async function premiereConnexion (password) {
@@ -70,7 +93,6 @@ export function useAuth () {
 
   async function logout () {
     try { await api.post('/auth/logout', {}) } catch { /* session déjà expirée */ }
-    localStorage.removeItem('collyc_token')
     localStorage.removeItem('collyc_user')
     state.user = null
   }
@@ -82,5 +104,5 @@ export function useAuth () {
     return d
   }
 
-  return { state, login, inscription, premiereConnexion, logout, mettreAJourProfil, connecte, estParent, estComptable, estPlateforme, accueil }
+  return { state, login, inscription, verifierSession, premiereConnexion, logout, mettreAJourProfil, connecte, estParent, estComptable, estPlateforme, accueil }
 }

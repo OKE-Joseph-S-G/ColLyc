@@ -12,8 +12,14 @@ export default defineConfig({
     allowedHosts: true,
     // Le frontend appelle l'API en relatif (/api/v1) : le proxy la renvoie
     // vers Laravel, ce qui évite tout souci de CORS derrière un tunnel.
+    // /sanctum est proxifié aussi : c'est lui qui pose le cookie CSRF et le
+    // cookie de session HttpOnly sur l'origine du SPA.
     proxy: {
       '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      '/sanctum': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },

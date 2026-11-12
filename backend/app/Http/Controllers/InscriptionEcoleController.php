@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\TypeEtablissement;
 use App\Http\Resources\UserResource;
 use App\Services\OnboardingEcole;
+use App\Services\SessionNavigateur;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,10 @@ use Illuminate\Validation\ValidationException;
  */
 final class InscriptionEcoleController extends Controller
 {
-    public function __construct(private readonly OnboardingEcole $onboarding) {}
+    public function __construct(
+        private readonly OnboardingEcole $onboarding,
+        private readonly SessionNavigateur $session,
+    ) {}
 
     public function store(Request $request): JsonResponse
     {
@@ -62,7 +66,7 @@ final class InscriptionEcoleController extends Controller
         $etablissement = $resultat['etablissement'];
         $utilisateur = $resultat['utilisateur'];
 
-        return response()->json([
+        $charge = [
             'message' => sprintf(
                 'Bienvenue. Votre code établissement est %s. Vérifiez les dates de votre année scolaire : elles suivent l\'arrêté national et se corrigent depuis votre espace.',
                 $etablissement->code,
@@ -75,7 +79,15 @@ final class InscriptionEcoleController extends Controller
                 'annee_scolaire' => $resultat['annee']->libelle,
             ],
             'abonnement' => $etablissement->resumeAbonnement(),
-            'token' => $utilisateur->createToken('collyc-inscription-ecole')->plainTextToken,
-        ], 201);
+        ];
+
+        // Inscription depuis le navigateur : le cookie de session vaut
+        // connexion. Le mobile, qui n'envoie pas d'en-tête Origin, reçoit un
+        // jeton à conserver dans son coffre sécurisé.
+        if (! $this->session->ouvrir($request, $utilisateur)) {
+            $charge['token'] = $utilisateur->createToken('collyc-inscription-ecole')->plainTextToken;
+        }
+
+        return response()->json($charge, 201);
     }
 }

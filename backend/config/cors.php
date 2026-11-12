@@ -35,6 +35,9 @@ return [
 
     'max_age' => 0,
 
-    'supports_credentials' => false,
+    // Le navigateur envoie le cookie de session HttpOnly : sans cette option,
+    // il le refuserait. Les origines restent limitées par allowed_origins et
+    // allowed_origins_patterns ci-dessus (jamais « * » avec credentials).
+    'supports_credentials' => true,
 
 ];

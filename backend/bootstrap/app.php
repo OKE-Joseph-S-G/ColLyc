@@ -19,6 +19,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Authentification du SPA : quand l'appel vient du frontend
+        // (en-tête Origin connu), Sanctum ouvre une session et pose un cookie
+        // HttpOnly. Les clients sans Origin — mobile, tests, scripts — gardent
+        // le jeton Bearer, inchangé.
+        $middleware->statefulApi();
+
         // Global plutôt que limité au groupe « api » : une URL inconnue
         // n'entre dans aucun groupe, et c'est justement la réponse 404 qui
         // annonçait la version de PHP à un attaquant.

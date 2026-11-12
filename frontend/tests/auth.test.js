@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('../src/services/api.js', () => ({
-  api: { jeton: () => 'jeton-de-test', post: vi.fn(), get: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn() },
   surSessionExpiree: vi.fn(),
 }))
 
+import { api } from '../src/services/api.js'
 import { useAuth } from '../src/stores/auth.js'
 
 describe('store auth — aiguillage d\'accueil', () => {
@@ -12,6 +13,7 @@ describe('store auth — aiguillage d\'accueil', () => {
 
   beforeEach(() => {
     auth.state.user = null
+    localStorage.clear()
   })
 
   it('envoie un parent vers son espace dédié', () => {
@@ -36,11 +38,26 @@ describe('store auth — aiguillage d\'accueil', () => {
     expect(auth.accueil()).toBe('/tableau-de-bord')
   })
 
-  it('considère "connecte" vrai uniquement avec un utilisateur et un jeton', () => {
+  it('considère "connecte" vrai dès qu\'un utilisateur est chargé', () => {
     expect(auth.connecte()).toBe(false)
 
     auth.state.user = { role: 'parent' }
 
     expect(auth.connecte()).toBe(true)
+  })
+
+  it('valide la session au démarrage et efface un profil orphelin', async () => {
+    auth.state.user = { role: 'parent' }
+
+    api.get.mockResolvedValueOnce({ data: { role: 'enseignant' } })
+    await auth.verifierSession()
+
+    expect(auth.state.user).toEqual({ role: 'enseignant' })
+    expect(api.get).toHaveBeenCalledWith('/auth/me')
+
+    api.get.mockRejectedValueOnce(new Error('Session expirée. Reconnectez-vous.'))
+    await auth.verifierSession()
+
+    expect(auth.state.user).toBeNull()
   })
 })

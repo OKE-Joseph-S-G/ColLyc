@@ -51,7 +51,6 @@ async function soumettre () {
       donneeEnvoyees.type = 'prive'
     }
     const reponse = await api.post('/inscription-ecole', donneeEnvoyees)
-    localStorage.setItem('collyc_token', reponse.token)
     localStorage.setItem('collyc_user', JSON.stringify(reponse.user))
     state.user = reponse.user
     resultat.value = reponse
